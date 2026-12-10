@@ -17,4 +17,11 @@ public protocol RemoteFileSystem: Sendable {
     func rename(_ from: RemotePath, to: RemotePath) async throws
     func delete(_ path: RemotePath, recursive: Bool) async throws
     func chmod(_ path: RemotePath, mode: FilePermissions) async throws
+    /// Sets the modification date after a transfer, so "replace if newer" stays meaningful.
+    func setModificationDate(_ path: RemotePath, to date: Date) async throws
+}
+
+extension RemoteFileSystem {
+    /// Default: not supported, silently ignored.
+    public func setModificationDate(_ path: RemotePath, to date: Date) async throws {}
 }

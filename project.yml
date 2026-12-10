@@ -54,6 +54,8 @@ targets:
         product: VaultSFTP
       - package: VaultCore
         product: VaultLocal
+      - package: VaultCore
+        product: VaultTransfers
 
 schemes:
   Vault:

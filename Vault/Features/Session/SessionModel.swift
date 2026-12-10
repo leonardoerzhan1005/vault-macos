@@ -7,6 +7,7 @@ import VaultModels
 import VaultSecurity
 import VaultSFTP
 import VaultStore
+import VaultTransfers
 
 /// What a session window needs to know about its server, copied out of SwiftData.
 struct SessionTarget: Sendable, Equatable {
@@ -66,12 +67,18 @@ final class SessionModel {
     var activeKind: PaneKind = .remote
     var confirmation: PendingConfirmation?
     var permissionsRequest: PermissionsRequest?
+    /// Conflict shown in the sheet; more may be waiting in `conflictQueue`.
+    private(set) var pendingConflict: TransferConflict?
+    var transfersExpanded = false
+    /// Owner id of this window's transfers.
+    let windowID = UUID()
 
     @ObservationIgnored private var session: SSHSession?
     @ObservationIgnored private var hostKeyContinuation: CheckedContinuation<Bool, Never>?
     @ObservationIgnored private var stateTask: Task<Void, Never>?
     @ObservationIgnored var onVisit: ((RemotePath) -> Void)?
     @ObservationIgnored weak var env: AppEnvironment?
+    @ObservationIgnored private var conflictQueue: [(TransferConflict, CheckedContinuation<ConflictResolution, Never>)] = []
 
     init(target: SessionTarget) {
         self.target = target
@@ -82,7 +89,7 @@ final class SessionModel {
             start = RemotePath(FolderAccess.shared.downloads.path)
         }
         localPane = FilePaneModel(
-            kind: .local, fileSystem: LocalFileSystem(), cache: DirectoryCache(diskDirectory: nil),
+            kind: .local, label: "This Mac", fileSystem: LocalFileSystem(), cache: DirectoryCache(diskDirectory: nil),
             cacheID: UUID(), start: start)
     }
 
@@ -125,7 +132,7 @@ final class SessionModel {
                 ? try await session.homeDirectory()
                 : RemotePath(target.remoteStartPath)
             let pane = FilePaneModel(
-                kind: .remote, fileSystem: SFTPFileSystem(session: session), cache: env.directoryCache,
+                kind: .remote, label: target.name, fileSystem: SFTPFileSystem(session: session), cache: env.directoryCache,
                 cacheID: target.connectionID, start: start)
             pane.onVisit = { [weak self] path in self?.onVisit?(path) }
             remotePane = pane
@@ -143,6 +150,11 @@ final class SessionModel {
     }
 
     func close() async {
+        // Transfers use this window's connection; stop them before it goes away.
+        if let manager = env?.transfers.manager { await manager.cancelAll(owner: windowID) }
+        for (_, continuation) in conflictQueue { continuation.resume(returning: ConflictResolution(action: .skip)) }
+        conflictQueue = []
+        pendingConflict = nil
         stateTask?.cancel()
         hostKeyContinuation?.resume(returning: false)
         hostKeyContinuation = nil
@@ -241,29 +253,128 @@ final class SessionModel {
 
     private func transfer(_ items: [RemoteItem], from pane: FilePaneModel) {
         guard !items.isEmpty, let destination = otherPane(than: pane) else { return }
-        let existing = Set(destination.allItems.map(\.name))
-        let clashes = items.filter { existing.contains($0.name) }
-        let work: @MainActor () async -> Void = {
-            await self.runAsync(pane.kind == .remote ? "Download failed" : "Upload failed") {
-                for item in items {
-                    let target = destination.path.appending(item.name)
-                    if clashes.contains(where: { $0.path == item.path }) {
-                        try await destination.fileSystem.delete(target, recursive: true)
-                    }
-                    try await FileCopier.copy(item, to: target, from: pane.fileSystem, into: destination.fileSystem)
+        enqueue(items, from: pane.endpoint, to: destination, folder: destination.path)
+    }
+
+    /// Queues a copy into `folder` of `destination`. Conflicts are asked in this window.
+    func enqueue(_ items: [RemoteItem], from source: TransferEndpoint, to destination: FilePaneModel, folder: RemotePath) {
+        guard !items.isEmpty, let manager = env?.transfers.manager else { return }
+        let requests = items.map { TransferRequest(item: $0, destination: folder.appending($0.name)) }
+        let owner = windowID
+        let resolver: ConflictResolver = { [weak self] conflict in
+            await self?.askConflict(conflict) ?? ConflictResolution(action: .skip)
+        }
+        let work: @MainActor () async -> Void = { [weak self] in
+            self?.transfersExpanded = true
+            let ids = await manager.enqueue(
+                requests, from: source, to: destination.endpoint, owner: owner, resolver: resolver)
+            for id in ids {
+                Task {
+                    _ = await manager.waitUntilFinished(id)
+                    if destination.path == folder { await destination.reloadNow() }
                 }
-                await destination.reloadNow()
             }
         }
-        let toProduction = destination.kind == .remote && target.isProduction
-        if !clashes.isEmpty {
-            confirm("Replace \(clashes.count) existing item(s)?",
-                    clashes.prefix(5).map(\.name).joined(separator: ", ") + (clashes.count > 5 ? "…" : "")
-                        + (toProduction ? "\n\nThis is a PRODUCTION server." : ""),
-                    "Replace", destructive: true, work)
-        } else if toProduction {
-            confirm("Upload to a production server?", "\(items.count) item(s) will be uploaded to \(destination.path) on \(target.name).",
+        if destination.kind == .remote && target.isProduction {
+            let what = items.count == 1 ? "“\(items[0].name)”" : "\(items.count) items"
+            confirm("Upload to a production server?", "\(what) will be copied to \(folder) on \(target.name).",
                     "Upload", destructive: false, work)
+        } else {
+            Task { await work() }
+        }
+    }
+
+    // MARK: Conflicts
+
+    private func askConflict(_ conflict: TransferConflict) async -> ConflictResolution {
+        await withCheckedContinuation { continuation in
+            conflictQueue.append((conflict, continuation))
+            if pendingConflict == nil { pendingConflict = conflict }
+        }
+    }
+
+    func answerConflict(_ resolution: ConflictResolution) {
+        guard !conflictQueue.isEmpty else { return }
+        let (_, continuation) = conflictQueue.removeFirst()
+        continuation.resume(returning: resolution)
+        pendingConflict = conflictQueue.first?.0
+    }
+
+    // MARK: Drag and drop
+
+    func dragWriter(for item: RemoteItem, in pane: FilePaneModel) -> NSPasteboardWriting? {
+        if pane.kind == .local { return DragSupport.localWriter(for: item, pane: pane.id) }
+        guard let manager = env?.transfers.manager else { return nil }
+        return DragSupport.remoteWriter(for: item, pane: pane.id, source: pane.endpoint, manager: manager, owner: windowID)
+    }
+
+    func dropHandler(for pane: FilePaneModel) -> FileDropHandler {
+        FileDropHandler(
+            currentPath: pane.path,
+            operation: { [weak self, weak pane] payload, folder in
+                guard let self, let pane else { return [] }
+                return self.dropOperation(payload, into: folder, on: pane)
+            },
+            perform: { [weak self, weak pane] payload, folder in
+                guard let self, let pane else { return false }
+                return self.performDrop(payload, into: folder, on: pane)
+            })
+    }
+
+    private func dropOperation(_ payload: DropPayload, into folder: RemotePath, on pane: FilePaneModel) -> NSDragOperation {
+        switch payload {
+        case .items(let paneID, let paths):
+            guard let source = PaneRegistry.pane(paneID) else { return [] }
+            guard source === pane else { return .copy }
+            // Inside one pane a drop moves, like Finder; never into itself or where it already is.
+            if paths.allSatisfy({ $0.parent == folder }) { return [] }
+            if paths.contains(where: { folder == $0 || folder.string.hasPrefix($0.string + "/") }) { return [] }
+            return .move
+        case .files(let urls):
+            if pane.kind == .local && urls.allSatisfy({ RemotePath($0.path).parent == folder }) { return [] }
+            return .copy
+        }
+    }
+
+    private func performDrop(_ payload: DropPayload, into folder: RemotePath, on pane: FilePaneModel) -> Bool {
+        activeKind = pane.kind
+        switch payload {
+        case .items(let paneID, let paths):
+            guard let source = PaneRegistry.pane(paneID) else { return false }
+            let wanted = Set(paths)
+            let items = source.allItems.filter { wanted.contains($0.path) }
+            guard !items.isEmpty else { return false }
+            if source === pane {
+                move(items, to: folder, in: pane)
+            } else {
+                enqueue(items, from: source.endpoint, to: pane, folder: folder)
+            }
+        case .files(let urls):
+            let finder = TransferEndpoint(fileSystem: LocalFileSystem(), isLocal: true, label: "This Mac")
+            Task {
+                var items: [RemoteItem] = []
+                for url in urls {
+                    if let item = try? await finder.fileSystem.stat(RemotePath(url.path)) { items.append(item) }
+                }
+                enqueue(items, from: finder, to: pane, folder: folder)
+            }
+        }
+        return true
+    }
+
+    private func move(_ items: [RemoteItem], to folder: RemotePath, in pane: FilePaneModel) {
+        let work: @MainActor () async -> Void = {
+            await self.runAsync("Could not move") {
+                for item in items where item.path.parent != folder {
+                    try await pane.fileSystem.rename(item.path, to: folder.appending(item.name))
+                }
+                await pane.reloadNow()
+            }
+        }
+        if pane.kind == .remote && target.isProduction {
+            let what = items.count == 1 ? "“\(items[0].name)”" : "\(items.count) items"
+            confirm("Move on a production server?", "\(what) will be moved to \(folder) on \(target.name).",
+                    "Move", destructive: false, work)
         } else {
             Task { await work() }
         }

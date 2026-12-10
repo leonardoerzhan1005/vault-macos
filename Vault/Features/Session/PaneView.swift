@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import VaultModels
 import VaultSFTP
@@ -12,6 +13,8 @@ struct PaneView: View {
     let onAction: (FileAction, [RemoteItem]) -> Void
     let onFocus: () -> Void
     var onChooseFolder: (() -> Void)?
+    var dragWriter: ((RemoteItem) -> NSPasteboardWriting?)?
+    var dropHandler: FileDropHandler?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -52,7 +55,9 @@ struct PaneView: View {
                         }
                     },
                     onRenameEnded: { pane.renamingPath = nil },
-                    onFocus: onFocus)
+                    onFocus: onFocus,
+                    dragWriter: dragWriter,
+                    dropHandler: dropHandler)
                 if pane.visibleItems.isEmpty && !pane.isLoading && pane.errorMessage == nil {
                     Text(pane.filter.isEmpty ? "Empty folder" : "No matches").foregroundStyle(.secondary)
                 }

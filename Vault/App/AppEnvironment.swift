@@ -5,6 +5,7 @@ import VaultCache
 import VaultModels
 import VaultSecurity
 import VaultStore
+import VaultTransfers
 
 /// Sheets that can be opened from menus, toolbar and the sidebar.
 enum AppSheet: Identifiable, Hashable {
@@ -47,6 +48,7 @@ final class AppEnvironment {
     let clipboard = ClipboardGuard()
     let knownHosts: KnownHostsStore
     let directoryCache: DirectoryCache
+    let transfers: TransferCenter
 
     var activeSheet: AppSheet?
     var presentedError: PresentedError?
@@ -59,6 +61,8 @@ final class AppEnvironment {
         self.modelContainer = modelContainer
         self.knownHosts = knownHosts
         self.directoryCache = directoryCache
+        let stored = UserDefaults.standard.integer(forKey: TransferSettings.maxConcurrentKey)
+        self.transfers = TransferCenter(manager: TransferManager(maxConcurrent: stored > 0 ? stored : 3))
         self.keychain = keychain
         self.gate = gate
         self.secrets = SecretStore(keychain: keychain, gate: gate)

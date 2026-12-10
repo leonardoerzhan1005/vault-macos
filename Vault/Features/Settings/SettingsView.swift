@@ -5,6 +5,8 @@ struct SettingsView: View {
         TabView {
             SecuritySettingsView()
                 .tabItem { Label("Security", systemImage: "lock") }
+            TransferSettingsView()
+                .tabItem { Label("Transfers", systemImage: "arrow.up.arrow.down") }
         }
         .frame(width: 460)
     }
@@ -43,5 +45,34 @@ struct SecuritySettingsView: View {
         }
         .formStyle(.grouped)
         .padding()
+    }
+}
+
+enum TransferSettings {
+    static let maxConcurrentKey = "maxConcurrentTransfers"
+}
+
+struct TransferSettingsView: View {
+    @Environment(AppEnvironment.self) private var env
+    @AppStorage(TransferSettings.maxConcurrentKey) private var maxConcurrent = 3
+
+    var body: some View {
+        Form {
+            Picker("Simultaneous transfers", selection: $maxConcurrent) {
+                ForEach([1, 2, 3, 4, 6, 8], id: \.self) { Text("\($0)").tag($0) }
+            }
+            LabeledContent("Interrupted transfers") {
+                Text("Resume automatically after reconnecting").foregroundStyle(.secondary)
+            }
+            LabeledContent("Notifications") {
+                Text("When a large transfer finishes in the background").foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+        .onChange(of: maxConcurrent) { _, value in
+            let manager = env.transfers.manager
+            Task { await manager.setMaxConcurrent(value) }
+        }
     }
 }

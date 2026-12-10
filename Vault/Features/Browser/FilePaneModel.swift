@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import VaultCache
 import VaultModels
+import VaultTransfers
 
 enum PaneKind: Equatable {
     case local
@@ -13,7 +14,10 @@ enum PaneKind: Equatable {
 @MainActor
 @Observable
 final class FilePaneModel {
+    let id = UUID()
     let kind: PaneKind
+    /// "This Mac" or the server name; shown in transfers.
+    let label: String
     let fileSystem: any RemoteFileSystem
     let cache: DirectoryCache
     let cacheID: UUID
@@ -41,12 +45,18 @@ final class FilePaneModel {
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var recomputeGeneration = 0
 
-    init(kind: PaneKind, fileSystem: any RemoteFileSystem, cache: DirectoryCache, cacheID: UUID, start: RemotePath) {
+    init(kind: PaneKind, label: String, fileSystem: any RemoteFileSystem, cache: DirectoryCache, cacheID: UUID, start: RemotePath) {
         self.kind = kind
+        self.label = label
         self.fileSystem = fileSystem
         self.cache = cache
         self.cacheID = cacheID
         self.path = start
+        PaneRegistry.register(self)
+    }
+
+    var endpoint: TransferEndpoint {
+        TransferEndpoint(fileSystem: fileSystem, isLocal: kind == .local, label: label)
     }
 
     var selectedItems: [RemoteItem] { visibleItems.filter { selection.contains($0.path) } }

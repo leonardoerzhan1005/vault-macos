@@ -89,6 +89,10 @@ public final class LocalFileSystem: RemoteFileSystem, @unchecked Sendable {
         }
     }
 
+    public func setModificationDate(_ path: RemotePath, to date: Date) async throws {
+        try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: path.string)
+    }
+
     // MARK: Helpers
 
     private func copy(from source: URL, to destination: URL, offset: Int64, progress: @Sendable (Int64) -> Void) throws {

@@ -17,6 +17,9 @@ struct FileTableView: NSViewRepresentable {
     var onRename: (RemoteItem, String) -> Void
     var onRenameEnded: () -> Void
     var onFocus: () -> Void
+    /// Pasteboard content for a dragged row (file URL or file promise).
+    var dragWriter: ((RemoteItem) -> NSPasteboardWriting?)?
+    var dropHandler: FileDropHandler?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -57,6 +60,10 @@ struct FileTableView: NSViewRepresentable {
         table.onGoUp = { [weak coordinator = context.coordinator] in coordinator?.parent.onGoUp() }
         table.onKeyAction = { [weak coordinator = context.coordinator] action in coordinator?.perform(action) }
         table.onFocus = { [weak coordinator = context.coordinator] in coordinator?.parent.onFocus() }
+        table.registerForDraggedTypes([.vaultItem, .fileURL])
+        table.setDraggingSourceOperationMask(.copy, forLocal: false)
+        table.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
+        table.draggingDestinationFeedbackStyle = .regular
         let menu = NSMenu()
         menu.delegate = context.coordinator
         table.menu = menu
@@ -204,6 +211,48 @@ struct FileTableView: NSViewRepresentable {
             let row = sender.clickedRow
             guard row >= 0, row < parent.items.count else { return }
             parent.onOpen(parent.items[row])
+        }
+
+        // MARK: Drag and drop
+
+        func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+            guard editingPath == nil, row < parent.items.count else { return nil }
+            return parent.dragWriter?(parent.items[row])
+        }
+
+        /// Folder a drop at this row goes into: the folder row itself, otherwise the current folder.
+        private func dropFolder(row: Int, operation: NSTableView.DropOperation, handler: FileDropHandler) -> RemotePath? {
+            if operation == .on, row >= 0, row < parent.items.count {
+                let item = parent.items[row]
+                return item.isDirectoryLike ? item.path : nil
+            }
+            return row == -1 ? handler.currentPath : nil
+        }
+
+        func tableView(
+            _ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
+            proposedDropOperation dropOperation: NSTableView.DropOperation
+        ) -> NSDragOperation {
+            guard let handler = parent.dropHandler,
+                  let payload = DragSupport.payload(from: info.draggingPasteboard) else { return [] }
+            var folder = dropFolder(row: row, operation: dropOperation, handler: handler)
+            if folder == nil {
+                // Between rows or on a file: drop into the folder being shown.
+                tableView.setDropRow(-1, dropOperation: .on)
+                folder = handler.currentPath
+            }
+            guard let folder else { return [] }
+            return handler.operation(payload, folder)
+        }
+
+        func tableView(
+            _ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
+            dropOperation: NSTableView.DropOperation
+        ) -> Bool {
+            guard let handler = parent.dropHandler,
+                  let payload = DragSupport.payload(from: info.draggingPasteboard) else { return false }
+            let folder = dropFolder(row: row, operation: dropOperation, handler: handler) ?? handler.currentPath
+            return handler.perform(payload, folder)
         }
 
         // MARK: Actions

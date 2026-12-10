@@ -4,6 +4,7 @@ import VaultLocal
 import VaultModels
 import VaultSFTP
 import VaultStore
+import VaultTransfers
 
 /// Window content for one server. Shows the lock screen while the vault is locked.
 struct SessionWindow: View {
@@ -49,10 +50,14 @@ struct SessionView: View {
         VStack(spacing: 0) {
             productionStripe
             content
+            TransfersPanel(center: env.transfers, owner: model.windowID, isExpanded: $model.transfersExpanded)
         }
         .toolbar { toolbar }
         .sheet(item: Binding(get: { model.hostKeyChallenge }, set: { if $0 == nil { model.answerHostKey(false) } })) { challenge in
             HostKeySheet(challenge: challenge) { model.answerHostKey($0) }
+        }
+        .sheet(item: Binding(get: { model.pendingConflict }, set: { _ in })) { conflict in
+            ConflictSheet(conflict: conflict) { model.answerConflict($0) }
         }
         .sheet(item: $model.permissionsRequest) { request in
             PermissionsSheet(items: request.items) { model.applyPermissions(request, mode: $0) }
@@ -145,7 +150,9 @@ struct SessionView: View {
             state: pane.kind == .remote ? model.state : nil,
             onAction: { action, items in model.perform(action, items: items, in: pane) },
             onFocus: { model.activeKind = pane.kind },
-            onChooseFolder: pane.kind == .local ? { isChoosingFolder = true } : nil)
+            onChooseFolder: pane.kind == .local ? { isChoosingFolder = true } : nil,
+            dragWriter: { [model] item in model.dragWriter(for: item, in: pane) },
+            dropHandler: model.dropHandler(for: pane))
     }
 
     @ToolbarContentBuilder
@@ -189,6 +196,11 @@ struct SessionView: View {
             Button { active?.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                 .keyboardShortcut("r", modifiers: .command)
                 .help("Refresh (⌘R)")
+            Button { model.transfersExpanded.toggle() } label: {
+                Label("Transfers", systemImage: "arrow.up.arrow.down.circle")
+            }
+                .keyboardShortcut("t", modifiers: [.command, .option])
+                .help("Show or hide transfers (⌥⌘T)")
             Picker("Layout", selection: $model.layout) {
                 Label("Two Panes", systemImage: "rectangle.split.2x1").tag(PaneLayout.dual)
                 Label("One Pane", systemImage: "rectangle").tag(PaneLayout.single)
