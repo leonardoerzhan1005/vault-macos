@@ -15,6 +15,7 @@ struct PaneView: View {
     var onChooseFolder: (() -> Void)?
     var dragWriter: ((RemoteItem) -> NSPasteboardWriting?)?
     var dropHandler: FileDropHandler?
+    @AppStorage("fileListZoom") private var zoom = 1.0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -58,7 +59,8 @@ struct PaneView: View {
                     onRenameEnded: { pane.renamingPath = nil },
                     onFocus: onFocus,
                     dragWriter: dragWriter,
-                    dropHandler: dropHandler)
+                    dropHandler: dropHandler,
+                    zoom: zoom)
                 if pane.visibleItems.isEmpty && !pane.isLoading && pane.errorMessage == nil {
                     Text(pane.filter.isEmpty ? "Empty folder" : "No matches").foregroundStyle(.secondary)
                 }
@@ -123,6 +125,7 @@ struct PathBar: View {
 struct StatusBar: View {
     let pane: FilePaneModel
     let state: SessionState?
+    @AppStorage("fileListZoom") private var zoom = 1.0
 
     var body: some View {
         HStack(spacing: 8) {
@@ -133,12 +136,27 @@ struct StatusBar: View {
                 Text(pane.busyOperations > 0 ? "Working…" : (pane.isStale ? "Updating…" : "Loading…"))
             }
             Text(countText)
+            zoomSlider
         }
         .font(.system(size: 11))
         .foregroundStyle(.secondary)
         .padding(.horizontal, 10)
         .frame(height: 20)
         .background(Classic.barGradient.opacity(0.6))
+    }
+
+    /// Same control as the card-size slider under the Sites grid: scales rows, text and icons.
+    private var zoomSlider: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "list.bullet").font(.system(size: 8))
+            Slider(value: $zoom, in: FileTableView.zoomRange, step: 0.05)
+                .controlSize(.mini)
+                .frame(width: 90)
+            Image(systemName: "list.bullet").font(.system(size: 12))
+        }
+        .padding(.leading, 6)
+        .help("Row size")
+        .accessibilityLabel("Row size")
     }
 
     private var countText: String {

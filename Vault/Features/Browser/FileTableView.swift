@@ -21,6 +21,12 @@ struct FileTableView: NSViewRepresentable {
     /// Pasteboard content for a dragged row (file URL or file promise).
     var dragWriter: ((RemoteItem) -> NSPasteboardWriting?)?
     var dropHandler: FileDropHandler?
+    /// Row/text/icon scale chosen with the status-bar slider (1 = 22 pt rows, 16 pt icons).
+    var zoom: Double = 1
+
+    static let zoomRange: ClosedRange<Double> = 0.8...2.0
+
+    static func rowHeight(for zoom: Double) -> CGFloat { (22 * zoom).rounded() }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -33,7 +39,7 @@ struct FileTableView: NSViewRepresentable {
         table.allowsColumnReordering = true
         table.allowsColumnResizing = true
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-        table.rowHeight = 22
+        table.rowHeight = Self.rowHeight(for: zoom)
         table.intercellSpacing = NSSize(width: 6, height: 2)
         table.autosaveName = "VaultFileTable"
         table.autosaveTableColumns = true
@@ -70,6 +76,7 @@ struct FileTableView: NSViewRepresentable {
         menu.delegate = context.coordinator
         table.menu = menu
         context.coordinator.tableView = table
+        context.coordinator.appliedZoom = zoom
 
         let scroll = NSScrollView()
         scroll.documentView = table
@@ -84,7 +91,14 @@ struct FileTableView: NSViewRepresentable {
         let previous = coordinator.parent.items
         coordinator.parent = self
         guard let table = coordinator.tableView else { return }
-        if previous != items {
+        if coordinator.appliedZoom != zoom {
+            coordinator.appliedZoom = zoom
+            table.rowHeight = Self.rowHeight(for: zoom)
+            coordinator.isApplyingUpdate = true
+            table.reloadData()
+            coordinator.restoreSelection()
+            coordinator.isApplyingUpdate = false
+        } else if previous != items {
             coordinator.isApplyingUpdate = true
             table.reloadData()
             coordinator.restoreSelection()
@@ -104,6 +118,7 @@ struct FileTableView: NSViewRepresentable {
         var parent: FileTableView
         weak var tableView: NSTableView?
         var isApplyingUpdate = false
+        var appliedZoom: Double = 1
         private(set) var editingPath: RemotePath?
         private var menuItems: [RemoteItem] = []
 
@@ -147,7 +162,9 @@ struct FileTableView: NSViewRepresentable {
         }
 
         private func cellView(in tableView: NSTableView, column: FileColumn) -> NSTableCellView {
-            let identifier = NSUserInterfaceItemIdentifier("cell-\(column.rawValue)")
+            // Zoom is part of the reuse identifier so cells built for another size are never recycled.
+            let zoom = parent.zoom
+            let identifier = NSUserInterfaceItemIdentifier("cell-\(column.rawValue)-\(Int((zoom * 100).rounded()))")
             if let reused = tableView.makeView(withIdentifier: identifier, owner: nil) as? NSTableCellView {
                 return reused
             }
@@ -157,7 +174,9 @@ struct FileTableView: NSViewRepresentable {
             text.lineBreakMode = .byTruncatingMiddle
             text.translatesAutoresizingMaskIntoConstraints = false
             if column == .size || column == .permissions {
-                text.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize + 1, weight: .regular)
+                text.font = .monospacedDigitSystemFont(ofSize: (NSFont.smallSystemFontSize + 1) * zoom, weight: .regular)
+            } else {
+                text.font = .systemFont(ofSize: NSFont.systemFontSize * zoom)
             }
             if column == .size { text.alignment = .right }
             cell.addSubview(text)
@@ -165,14 +184,15 @@ struct FileTableView: NSViewRepresentable {
             if column == .name {
                 let image = NSImageView()
                 image.translatesAutoresizingMaskIntoConstraints = false
+                image.imageScaling = .scaleProportionallyUpOrDown
                 cell.addSubview(image)
                 cell.imageView = image
                 NSLayoutConstraint.activate([
                     image.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
                     image.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                    image.widthAnchor.constraint(equalToConstant: 16),
-                    image.heightAnchor.constraint(equalToConstant: 16),
-                    text.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 6),
+                    image.widthAnchor.constraint(equalToConstant: (16 * zoom).rounded()),
+                    image.heightAnchor.constraint(equalToConstant: (16 * zoom).rounded()),
+                    text.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: (6 * zoom).rounded()),
                 ])
             } else {
                 text.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2).isActive = true
