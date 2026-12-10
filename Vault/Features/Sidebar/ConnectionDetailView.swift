@@ -49,7 +49,7 @@ struct ConnectionDetailView: View {
             Spacer()
             Button("Edit") { env.activeSheet = .editConnection(connection.id) }
             Button {
-                openWindow(id: "session", value: connection.id)
+                openWindow(id: "session", value: SessionRequest(connectionID: connection.id))
             } label: {
                 Label("Connect", systemImage: "bolt.horizontal")
             }

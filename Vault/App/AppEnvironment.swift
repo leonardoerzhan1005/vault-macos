@@ -81,6 +81,7 @@ final class AppEnvironment {
         }
         let env = AppEnvironment(modelContainer: container, keychain: SystemKeychain(), gate: BiometricGate())
         env.lock.startMonitoring()
+        PreviewCache.prune()
         return env
     }
 

@@ -15,4 +15,12 @@ enum FileAction: Hashable {
     case transferToOtherPane
     case refresh
     case openInTerminal
+    /// Space: toggle the Quick Look panel.
+    case quickLook
+    /// Selection moved while Quick Look is open.
+    case quickLookFollow
+    /// Open in the preferred editor; remote files are uploaded on every save.
+    case edit
+    /// Pick the editor first (remembered for next time).
+    case editWith
 }

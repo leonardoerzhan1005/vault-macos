@@ -61,6 +61,9 @@ final class SessionModel {
     private(set) var state: SessionState = .idle
     private(set) var remotePane: FilePaneModel?
     let localPane: FilePaneModel
+    /// Folder to open instead of the server's start folder (recent folders, new tabs).
+    let startPath: String?
+    let editor: RemoteEditController
     private(set) var connectError: String?
     private(set) var hostKeyChallenge: HostKeyChallenge?
     var layout: PaneLayout = .dual
@@ -80,8 +83,10 @@ final class SessionModel {
     @ObservationIgnored weak var env: AppEnvironment?
     @ObservationIgnored private var conflictQueue: [(TransferConflict, CheckedContinuation<ConflictResolution, Never>)] = []
 
-    init(target: SessionTarget) {
+    init(target: SessionTarget, startPath: String? = nil) {
         self.target = target
+        self.startPath = startPath
+        editor = RemoteEditController(isProduction: target.isProduction, serverName: target.name)
         let start: RemotePath
         if !target.localStartPath.isEmpty, FolderAccess.shared.canAccess(RemotePath(target.localStartPath)) {
             start = RemotePath(target.localStartPath)
@@ -91,6 +96,9 @@ final class SessionModel {
         localPane = FilePaneModel(
             kind: .local, label: "This Mac", fileSystem: LocalFileSystem(), cache: DirectoryCache(diskDirectory: nil),
             cacheID: UUID(), start: start)
+        editor.confirm = { [weak self] title, message, button, action in
+            self?.confirm(title, message, button, destructive: false, action)
+        }
     }
 
     var activePane: FilePaneModel? {
@@ -128,9 +136,14 @@ final class SessionModel {
         }
         do {
             try await session.connect()
-            let start = target.remoteStartPath.isEmpty
-                ? try await session.homeDirectory()
-                : RemotePath(target.remoteStartPath)
+            let start: RemotePath
+            if let startPath, !startPath.isEmpty {
+                start = RemotePath(startPath)
+            } else if !target.remoteStartPath.isEmpty {
+                start = RemotePath(target.remoteStartPath)
+            } else {
+                start = try await session.homeDirectory()
+            }
             let pane = FilePaneModel(
                 kind: .remote, label: target.name, fileSystem: SFTPFileSystem(session: session), cache: env.directoryCache,
                 cacheID: target.connectionID, start: start)
@@ -155,6 +168,7 @@ final class SessionModel {
         for (_, continuation) in conflictQueue { continuation.resume(returning: ConflictResolution(action: .skip)) }
         conflictQueue = []
         pendingConflict = nil
+        editor.stopAll()
         stateTask?.cancel()
         hostKeyContinuation?.resume(returning: false)
         hostKeyContinuation = nil
@@ -231,6 +245,28 @@ final class SessionModel {
             pane.refresh()
         case .openInTerminal:
             break  // Stage 6.
+        case .quickLook:
+            QuickLookController.shared.toggle(items, pane: pane, connection: target.connectionID) { [weak self] error in
+                self?.env?.present(error, title: "Cannot preview")
+            }
+        case .quickLookFollow:
+            QuickLookController.shared.show(items, pane: pane, connection: target.connectionID) { _ in }
+        case .edit, .editWith:
+            guard let item = items.first, !item.isDirectoryLike else { return }
+            if pane.kind == .local {
+                let app = action == .editWith ? editor.chooseEditor() : editor.preferredEditor
+                let url = URL(fileURLWithPath: item.path.string)
+                if let app {
+                    NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
+                } else {
+                    NSWorkspace.shared.open(url)
+                }
+                return
+            }
+            let app = action == .editWith ? editor.chooseEditor() : nil
+            if action == .editWith && app == nil { return }
+            let fs = pane.fileSystem
+            run("Could not open the file for editing") { try await self.editor.edit(item, fileSystem: fs, with: app) }
         }
     }
 
@@ -385,11 +421,9 @@ final class SessionModel {
             NSWorkspace.shared.open(URL(fileURLWithPath: item.path.string))
             return
         }
+        let connection = target.connectionID
         run("Could not open the file") {
-            let dir = FileManager.default.temporaryDirectory.appending(path: "Open-\(UUID().uuidString.prefix(8))")
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let local = dir.appending(path: item.name)
-            try await pane.fileSystem.download(item.path, to: local, offset: 0, progress: { _ in })
+            let local = try await PreviewCache.localCopy(of: item, from: pane.fileSystem, connection: connection)
             NSWorkspace.shared.open(local)
         }
     }

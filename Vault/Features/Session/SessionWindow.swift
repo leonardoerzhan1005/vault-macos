@@ -10,11 +10,11 @@ import VaultTransfers
 struct SessionWindow: View {
     @Environment(LockController.self) private var lock
     @Query private var connections: [Connection]
-    let connectionID: UUID?
+    let request: SessionRequest?
 
-    init(connectionID: UUID?) {
-        self.connectionID = connectionID
-        let id = connectionID ?? UUID()
+    init(request: SessionRequest?) {
+        self.request = request
+        let id = request?.connectionID ?? UUID()
         _connections = Query(filter: #Predicate<Connection> { $0.id == id })
     }
 
@@ -23,15 +23,43 @@ struct SessionWindow: View {
             if lock.isLocked {
                 LockView()
             } else if let connection = connections.first {
-                SessionView(target: SessionTarget(connection))
+                SessionView(target: SessionTarget(connection), startPath: request?.path)
                     .navigationTitle(connection.name)
                     .navigationSubtitle(connection.address)
+            } else if request == nil {
+                ServerPicker()
             } else {
                 ContentUnavailableView("Server not found", systemImage: "questionmark.folder",
                                        description: Text("It may have been deleted."))
             }
         }
         .frame(minWidth: 720, minHeight: 380)
+        .background(WindowAccessor { SessionTabs.adopt($0) })
+    }
+}
+
+/// A new empty tab (the tab bar's + button): pick a server.
+struct ServerPicker: View {
+    @Query(sort: \Connection.name) private var connections: [Connection]
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text("Open a Server").font(.title2.weight(.semibold))
+            List(connections) { connection in
+                Button {
+                    openWindow(id: "session", value: SessionRequest(connectionID: connection.id))
+                    dismiss()
+                } label: {
+                    LabeledContent(connection.name, value: connection.address)
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(maxWidth: 420, maxHeight: 360)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -42,8 +70,8 @@ struct SessionView: View {
     @SceneStorage("paneLayout") private var storedLayout = PaneLayout.dual.rawValue
     @State private var isChoosingFolder = false
 
-    init(target: SessionTarget) {
-        _model = State(initialValue: SessionModel(target: target))
+    init(target: SessionTarget, startPath: String?) {
+        _model = State(initialValue: SessionModel(target: target, startPath: startPath))
     }
 
     var body: some View {
@@ -56,6 +84,7 @@ struct SessionView: View {
         .sheet(item: Binding(get: { model.hostKeyChallenge }, set: { if $0 == nil { model.answerHostKey(false) } })) { challenge in
             HostKeySheet(challenge: challenge) { model.answerHostKey($0) }
         }
+        .focusedSceneValue(\.session, model)
         .sheet(item: Binding(get: { model.pendingConflict }, set: { _ in })) { conflict in
             ConflictSheet(conflict: conflict) { model.answerConflict($0) }
         }
@@ -196,6 +225,9 @@ struct SessionView: View {
             Button { active?.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                 .keyboardShortcut("r", modifiers: .command)
                 .help("Refresh (⌘R)")
+            if !model.editor.sessions.isEmpty {
+                EditingMenu(editor: model.editor)
+            }
             Button { model.transfersExpanded.toggle() } label: {
                 Label("Transfers", systemImage: "arrow.up.arrow.down.circle")
             }

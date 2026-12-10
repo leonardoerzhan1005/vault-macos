@@ -15,8 +15,8 @@ struct VaultApp: App {
         .modelContainer(env.modelContainer)
         .commands { VaultCommands(env: env, lock: env.lock) }
 
-        WindowGroup("Session", id: "session", for: UUID.self) { $connectionID in
-            SessionWindow(connectionID: connectionID)
+        WindowGroup("Session", id: "session", for: SessionRequest.self) { $request in
+            SessionWindow(request: request)
                 .environment(env)
                 .environment(env.lock)
         }

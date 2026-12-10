@@ -116,7 +116,7 @@ struct MainView: View {
             }
         } primaryAction: { items in
             // Double-click or Return opens a session.
-            if let id = items.first?.connectionID { openWindow(id: "session", value: id) }
+            if let id = items.first?.connectionID { openWindow(id: "session", value: SessionRequest(connectionID: id)) }
         }
         .overlay {
             if connections.isEmpty {
@@ -144,7 +144,7 @@ struct MainView: View {
 
     @ViewBuilder
     private func contextMenu(for connection: Connection) -> some View {
-        Button("Connect") { openWindow(id: "session", value: connection.id) }
+        Button("Connect") { openWindow(id: "session", value: SessionRequest(connectionID: connection.id)) }
         Divider()
         Button("Edit…") { env.activeSheet = .editConnection(connection.id) }
         Button(connection.isFavorite ? "Remove from Favorites" : "Add to Favorites") {

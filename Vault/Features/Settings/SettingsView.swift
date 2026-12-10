@@ -3,6 +3,8 @@ import SwiftUI
 struct SettingsView: View {
     var body: some View {
         TabView {
+            GeneralSettingsView()
+                .tabItem { Label("General", systemImage: "gearshape") }
             SecuritySettingsView()
                 .tabItem { Label("Security", systemImage: "lock") }
             TransferSettingsView()
@@ -74,5 +76,30 @@ struct TransferSettingsView: View {
             let manager = env.transfers.manager
             Task { await manager.setMaxConcurrent(value) }
         }
+    }
+}
+
+struct GeneralSettingsView: View {
+    @AppStorage(SessionTabs.openInTabsKey) private var openInTabs = true
+    @AppStorage(RemoteEditController.editorKey) private var editorPath = ""
+
+    var body: some View {
+        Form {
+            Toggle("Open servers in tabs", isOn: $openInTabs)
+            LabeledContent("Editor for “Edit”") {
+                HStack {
+                    Text(editorPath.isEmpty ? "Default app for the file type" : FileManager.default.displayName(atPath: editorPath))
+                        .foregroundStyle(.secondary)
+                    if !editorPath.isEmpty {
+                        Button("Reset") { editorPath = "" }
+                    }
+                }
+            }
+            LabeledContent("Shortcuts") {
+                Text("⌘K go to · Space Quick Look · ⌘E edit · ⌘T new tab").foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
     }
 }

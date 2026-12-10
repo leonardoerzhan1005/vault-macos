@@ -1,4 +1,5 @@
 import AppKit
+import Quartz
 import SwiftUI
 import VaultModels
 
@@ -191,6 +192,9 @@ struct FileTableView: NSViewRepresentable {
         func tableViewSelectionDidChange(_ notification: Notification) {
             guard !isApplyingUpdate else { return }
             parent.selection = selectedPaths()
+            if let tableView, QuickLookController.shared.isControlled(by: tableView) {
+                parent.onAction(.quickLookFollow, selectedItems())
+            }
         }
 
         func selectedPaths() -> Set<RemotePath> {
@@ -289,6 +293,10 @@ struct FileTableView: NSViewRepresentable {
             if !menuItems.isEmpty {
                 let single = menuItems.count == 1
                 add("Open", .open, enabled: single)
+                let editable = single && !menuItems[0].isDirectoryLike
+                add("Quick Look", .quickLook)
+                add("Edit", .edit, key: "e", modifiers: .command, enabled: editable)
+                add("Edit With…", .editWith, enabled: editable)
                 add(context.transferTitle, .transferToOtherPane, enabled: context.canTransfer)
                 menu.addItem(.separator())
                 add("Rename", .rename, enabled: single)
@@ -385,6 +393,17 @@ final class KeyboardTableView: NSTableView {
     var onKeyAction: (@MainActor (FileAction) -> Void)?
     var onFocus: (@MainActor () -> Void)?
 
+    // Quick Look panel control: this table feeds the panel while it is first responder.
+    nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+
+    nonisolated override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        MainActor.assumeIsolated { QuickLookController.shared.attach(self) }
+    }
+
+    nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        MainActor.assumeIsolated { QuickLookController.shared.detach() }
+    }
+
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
         if accepted { onFocus?() }
@@ -399,6 +418,10 @@ final class KeyboardTableView: NSTableView {
         case (51, true): onKeyAction?(.delete); return        // ⌘⌫
         case (36, false), (76, false):                        // Return / Enter
             if selectedRowIndexes.count == 1 { onKeyAction?(.rename); return }
+        case (49, false):                                     // Space
+            if !selectedRowIndexes.isEmpty { onKeyAction?(.quickLook); return }
+        case (14, true):                                      // ⌘E
+            if selectedRowIndexes.count == 1 { onKeyAction?(.edit); return }
         default: break
         }
         super.keyDown(with: event)
