@@ -223,7 +223,8 @@ struct CommandPaletteView: View {
         ]
         if let session {
             items.append(PaletteItem(id: "transfers", title: "Show Transfers", subtitle: session.target.name, icon: "arrow.up.arrow.down") {
-                session.transfersExpanded = true
+                session.layout = .dual
+                session.sidebarTab = .transfers
             })
             if let pane = session.activePane {
                 items.append(PaletteItem(id: "hidden", title: pane.showHidden ? "Hide Hidden Files" : "Show Hidden Files",

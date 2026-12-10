@@ -77,8 +77,9 @@ struct SessionView: View {
     var body: some View {
         VStack(spacing: 0) {
             productionStripe
+            SessionShelf(model: model)
             content
-            TransfersPanel(center: env.transfers, owner: model.windowID, isExpanded: $model.transfersExpanded)
+            SessionBottomBar(model: model, center: env.transfers)
         }
         .toolbar { toolbar }
         .sheet(item: Binding(get: { model.hostKeyChallenge }, set: { if $0 == nil { model.answerHostKey(false) } })) { challenge in
@@ -141,10 +142,20 @@ struct SessionView: View {
         if let remote = model.remotePane {
             if model.layout == .dual {
                 HSplitView {
-                    pane(model.localPane, title: "This Mac")
-                        .frame(minWidth: 280)
+                    VStack(spacing: 0) {
+                        SidebarStrip(tab: $model.sidebarTab, badge: env.transfers.snapshots(for: model.windowID).filter(\.status.isActive).count)
+                        switch model.sidebarTab {
+                        case .local:
+                            pane(model.localPane, title: "This Mac")
+                        case .transfers:
+                            TransfersList(center: env.transfers, owner: model.windowID)
+                        case .info:
+                            SessionInfoView(model: model)
+                        }
+                    }
+                    .frame(minWidth: 260, idealWidth: 340)
                     pane(remote, title: model.target.name)
-                        .frame(minWidth: 280)
+                        .frame(minWidth: 320)
                 }
             } else {
                 pane(remote, title: model.target.name)
@@ -234,17 +245,20 @@ struct SessionView: View {
                 .keyboardShortcut("t", modifiers: [.command, .control])
                 .help("Open a terminal in this folder (⌃⌘T)")
                 .disabled(active == nil)
-            Button { model.transfersExpanded.toggle() } label: {
+            Button {
+                model.layout = .dual
+                model.sidebarTab = model.sidebarTab == .transfers ? .local : .transfers
+            } label: {
                 Label("Transfers", systemImage: "arrow.up.arrow.down.circle")
             }
                 .keyboardShortcut("t", modifiers: [.command, .option])
                 .help("Show or hide transfers (⌥⌘T)")
             Picker("Layout", selection: $model.layout) {
-                Label("Two Panes", systemImage: "rectangle.split.2x1").tag(PaneLayout.dual)
-                Label("One Pane", systemImage: "rectangle").tag(PaneLayout.single)
+                Label("Sidebar", systemImage: "sidebar.left").tag(PaneLayout.dual)
+                Label("Server Only", systemImage: "rectangle").tag(PaneLayout.single)
             }
             .pickerStyle(.segmented)
-            .help("Show the local folder next to the server")
+            .help("Show the sidebar with your Mac's files, transfers and server info")
         }
     }
 

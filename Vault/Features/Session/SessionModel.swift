@@ -39,6 +39,27 @@ enum PaneLayout: String {
     case dual, single
 }
 
+/// Tabs of the session sidebar (icon strip).
+enum SidebarTab: String, CaseIterable {
+    case local, transfers, info
+
+    var title: String {
+        switch self {
+        case .local: "This Mac"
+        case .transfers: "Transfers"
+        case .info: "Server"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .local: "laptopcomputer"
+        case .transfers: "arrow.up.arrow.down"
+        case .info: "info.circle"
+        }
+    }
+}
+
 struct PendingConfirmation: Identifiable {
     let id = UUID()
     let title: String
@@ -73,7 +94,9 @@ final class SessionModel {
     var permissionsRequest: PermissionsRequest?
     /// Conflict shown in the sheet; more may be waiting in `conflictQueue`.
     private(set) var pendingConflict: TransferConflict?
-    var transfersExpanded = false
+    var sidebarTab: SidebarTab = .local
+    /// Set when this window queues transfers; the bottom bar shows their progress.
+    private(set) var hasQueuedTransfers = false
     /// Owner id of this window's transfers.
     let windowID = UUID()
 
@@ -103,7 +126,7 @@ final class SessionModel {
     }
 
     var activePane: FilePaneModel? {
-        if layout == .single { return remotePane }
+        if layout == .single || sidebarTab != .local { return remotePane }
         return activeKind == .local ? localPane : remotePane
     }
 
@@ -303,7 +326,7 @@ final class SessionModel {
             await self?.askConflict(conflict) ?? ConflictResolution(action: .skip)
         }
         let work: @MainActor () async -> Void = { [weak self] in
-            self?.transfersExpanded = true
+            self?.hasQueuedTransfers = true
             let ids = await manager.enqueue(
                 requests, from: source, to: destination.endpoint, owner: owner, resolver: resolver)
             for id in ids {

@@ -26,7 +26,8 @@ struct FileTableView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let table = KeyboardTableView()
-        table.style = .inset
+        table.style = .plain
+        table.gridStyleMask = []
         table.usesAlternatingRowBackgroundColors = true
         table.allowsMultipleSelection = true
         table.allowsColumnReordering = true

@@ -18,25 +18,26 @@ struct PaneView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: pane.kind == .local ? "laptopcomputer" : "server.rack")
-                    .foregroundStyle(isActive ? Color.accentColor : .secondary)
-                    .accessibilityHidden(true)
-                Text(title).font(.callout.weight(.semibold)).lineLimit(1)
-                PathBar(path: pane.path) { pane.navigate(to: $0) }
+            ClassicPathBar(path: pane.path, rootTitle: pane.kind == .remote ? title : nil) {
+                pane.navigate(to: $0)
+            } trailing: {
                 if let onChooseFolder {
                     Button { onChooseFolder() } label: { Image(systemName: "folder.badge.plus") }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(ClassicBarButtonStyle())
                         .help("Give Vault access to another folder on this Mac")
                 }
+                Button { onAction(.quickLook, pane.selectedItems) } label: {
+                    Label("Preview", systemImage: "eye")
+                }
+                .buttonStyle(ClassicBarButtonStyle())
+                .disabled(pane.selection.isEmpty)
+                .help("Quick Look (Space)")
                 TextField("Filter", text: $pane.filter)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 140)
+                    .controlSize(.small)
+                    .frame(width: 110)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(isActive ? Color.accentColor.opacity(0.08) : Color.clear)
-            Divider()
+            .opacity(isActive || pane.kind == .remote ? 1 : 0.92)
             ZStack {
                 FileTableView(
                     items: pane.visibleItems,
@@ -74,7 +75,6 @@ struct PaneView: View {
                     .background(.background)
                 }
             }
-            Divider()
             StatusBar(pane: pane, state: state)
         }
     }
@@ -134,10 +134,11 @@ struct StatusBar: View {
             }
             Text(countText)
         }
-        .font(.caption)
+        .font(.system(size: 11))
         .foregroundStyle(.secondary)
         .padding(.horizontal, 10)
-        .padding(.vertical, 4)
+        .frame(height: 20)
+        .background(Classic.barGradient.opacity(0.6))
     }
 
     private var countText: String {

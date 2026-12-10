@@ -3,11 +3,9 @@ import SwiftUI
 import VaultModels
 import VaultStore
 
-/// Sidebar selection: the same connection can appear in Favorites, Recent and its folder.
-struct SidebarSelection: Hashable {
-    enum Section: Hashable { case favorites, recent, folder(UUID), ungrouped }
-    let section: Section
-    let connectionID: UUID
+/// Groups in the sidebar; the shelf shows the servers of the selected group.
+enum SiteGroup: Hashable {
+    case all, favorites, recent, production, folder(UUID)
 }
 
 struct MainView: View {
@@ -18,7 +16,9 @@ struct MainView: View {
     @Query(sort: [SortDescriptor(\ConnectionFolder.sortIndex), SortDescriptor(\ConnectionFolder.name)])
     private var folders: [ConnectionFolder]
 
-    @State private var selection: SidebarSelection?
+    @State private var group: SiteGroup? = .all
+    @State private var selectedSite: UUID?
+    @State private var showsInspector = true
     @State private var search = ""
     @State private var newFolderName = ""
     @State private var isNamingFolder = false
@@ -28,17 +28,31 @@ struct MainView: View {
         @Bindable var env = env
         NavigationSplitView {
             sidebar
-                .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 380)
+                .navigationSplitViewColumnWidth(min: 180, ideal: 210, max: 300)
         } detail: {
-            if let connection = selectedConnection {
-                ConnectionDetailView(connection: connection)
-            } else {
-                ContentUnavailableView(
-                    "No Server Selected", systemImage: "server.rack",
-                    description: Text("Choose a server in the sidebar or press ⌘N to add one."))
+            SitesGrid(
+                connections: shelfSites,
+                selection: $selectedSite,
+                onOpen: { openWindow(id: "session", value: SessionRequest(connectionID: $0.id)) },
+                onAdd: { env.activeSheet = .newConnection }
+            ) { connection in
+                contextMenu(for: connection)
+            }
+            .inspector(isPresented: $showsInspector) {
+                Group {
+                    if let connection = selectedConnection {
+                        ConnectionDetailView(connection: connection)
+                    } else {
+                        ContentUnavailableView(
+                            "No Site Selected", systemImage: "server.rack",
+                            description: Text("Click a site to see its details. Double-click to connect."))
+                    }
+                }
+                .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
             }
         }
-        .searchable(text: $search, placement: .sidebar, prompt: "Name, host or tag")
+        .navigationTitle("Sites")
+        .searchable(text: $search, placement: .toolbar, prompt: "Name, host or tag")
         .toolbar {
             ToolbarItemGroup {
                 Menu {
@@ -52,6 +66,10 @@ struct MainView: View {
                     Label("New Connection", systemImage: "plus")
                 }
                 .help("New Connection (⌘N)")
+                Button { showsInspector.toggle() } label: {
+                    Label("Info", systemImage: "sidebar.right")
+                }
+                .help("Show or hide site details")
             }
         }
         .sheet(item: $env.activeSheet) { sheet in
@@ -81,65 +99,35 @@ struct MainView: View {
     // MARK: Sidebar
 
     private var sidebar: some View {
-        List(selection: $selection) {
-            let visible = filtered
-            let favorites = visible.filter(\.isFavorite)
-            if !favorites.isEmpty {
-                Section("Favorites") { rows(favorites, in: .favorites) }
+        List(selection: $group) {
+            Section("Sites") {
+                groupRow(.all, "All Sites", "square.grid.2x2", count: connections.count)
+                groupRow(.favorites, "Favorites", "star", count: connections.filter(\.isFavorite).count)
+                groupRow(.recent, "Recent", "clock", count: min(8, connections.filter { $0.lastConnected != nil }.count))
+                groupRow(.production, "Production", "exclamationmark.shield", count: connections.filter(\.isProduction).count)
             }
-            let recent = visible.filter { $0.lastConnected != nil }
-                .sorted { ($0.lastConnected ?? .distantPast) > ($1.lastConnected ?? .distantPast) }
-                .prefix(5)
-            if !recent.isEmpty {
-                Section("Recent") { rows(Array(recent), in: .recent) }
-            }
-            ForEach(folders) { folder in
-                let items = visible.filter { $0.folder?.id == folder.id }
-                Section {
-                    rows(items, in: .folder(folder.id))
-                } header: {
-                    Text(folder.name)
+            Section("Folders") {
+                ForEach(folders) { folder in
+                    groupRow(.folder(folder.id), folder.name, "folder",
+                             count: connections.filter { $0.folder?.id == folder.id }.count)
                         .contextMenu {
                             Button("Delete Folder") { context.delete(folder); try? context.save() }
                         }
                 }
-            }
-            let ungrouped = visible.filter { $0.folder == nil }
-            if !ungrouped.isEmpty || folders.isEmpty {
-                Section(folders.isEmpty ? "Servers" : "Other") { rows(ungrouped, in: .ungrouped) }
+                Button { isNamingFolder = true } label: {
+                    Label("New Folder…", systemImage: "plus")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
             }
         }
         .listStyle(.sidebar)
-        .contextMenu(forSelectionType: SidebarSelection.self) { items in
-            if let id = items.first?.connectionID, let connection = connections.first(where: { $0.id == id }) {
-                contextMenu(for: connection)
-            }
-        } primaryAction: { items in
-            // Double-click or Return opens a session.
-            if let id = items.first?.connectionID { openWindow(id: "session", value: SessionRequest(connectionID: id)) }
-        }
-        .overlay {
-            if connections.isEmpty {
-                ContentUnavailableView {
-                    Label("No Servers Yet", systemImage: "server.rack")
-                } description: {
-                    Text("Add a server or import hosts from your SSH config.")
-                } actions: {
-                    Button("New Connection") { env.activeSheet = .newConnection }
-                    Button("Import SSH Config…") { env.activeSheet = .importSSHConfig }
-                }
-            } else if filtered.isEmpty {
-                ContentUnavailableView.search(text: search)
-            }
-        }
     }
 
-    @ViewBuilder
-    private func rows(_ items: [Connection], in section: SidebarSelection.Section) -> some View {
-        ForEach(items) { connection in
-            ConnectionRow(connection: connection)
-                .tag(SidebarSelection(section: section, connectionID: connection.id))
-        }
+    private func groupRow(_ value: SiteGroup, _ title: String, _ symbol: String, count: Int) -> some View {
+        Label(title, systemImage: symbol)
+            .badge(count)
+            .tag(value)
     }
 
     @ViewBuilder
@@ -178,8 +166,23 @@ struct MainView: View {
     }
 
     private var selectedConnection: Connection? {
-        guard let id = selection?.connectionID else { return nil }
+        guard let id = selectedSite else { return nil }
         return connections.first { $0.id == id }
+    }
+
+    /// Servers of the selected group, after the search filter.
+    private var shelfSites: [Connection] {
+        let visible = filtered
+        switch group ?? .all {
+        case .all: return visible
+        case .favorites: return visible.filter(\.isFavorite)
+        case .recent:
+            return Array(visible.filter { $0.lastConnected != nil }
+                .sorted { ($0.lastConnected ?? .distantPast) > ($1.lastConnected ?? .distantPast) }
+                .prefix(8))
+        case .production: return visible.filter(\.isProduction)
+        case .folder(let id): return visible.filter { $0.folder?.id == id }
+        }
     }
 
     private func createFolder() {
@@ -192,7 +195,7 @@ struct MainView: View {
 
     private func delete(_ connection: Connection) {
         let id = connection.id
-        if selection?.connectionID == id { selection = nil }
+        if selectedSite == id { selectedSite = nil }
         context.delete(connection)
         do {
             try context.save()

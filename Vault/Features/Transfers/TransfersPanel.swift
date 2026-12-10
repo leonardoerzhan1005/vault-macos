@@ -3,63 +3,59 @@ import SwiftUI
 import VaultModels
 import VaultTransfers
 
-/// Collapsible "Transfers" bar at the bottom of a session window.
-struct TransfersPanel: View {
+/// The transfer list of one window (sidebar "Transfers" tab).
+struct TransfersList: View {
     let center: TransferCenter
     let owner: UUID
-    @Binding var isExpanded: Bool
 
     var body: some View {
         let items = center.snapshots(for: owner)
         VStack(spacing: 0) {
-            Divider()
-            HStack(spacing: 8) {
-                Button {
-                    isExpanded.toggle()
-                } label: {
-                    Label("Transfers", systemImage: isExpanded ? "chevron.down" : "chevron.up")
-                        .labelStyle(.titleAndIcon)
+            if items.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "arrow.up.arrow.down.circle").font(.system(size: 30)).foregroundStyle(.tertiary)
+                    Text("Drag files between the panes, from Finder, or to Finder.")
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.borderless)
-                .help(isExpanded ? "Hide transfers (⌥⌘T)" : "Show transfers (⌥⌘T)")
-                Text(summary(items)).foregroundStyle(.secondary).lineLimit(1)
+                .padding()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(items) { snapshot in
+                    TransferRow(snapshot: snapshot, center: center)
+                }
+                .listStyle(.plain)
+            }
+            ClassicBar(height: 22) {
+                Text(TransferSummary.text(items)).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 if items.contains(where: \.status.isFinished) {
                     Button("Clear Finished") { center.clearFinished(owner: owner) }
-                        .buttonStyle(.borderless)
-                }
-            }
-            .font(.callout)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            if isExpanded {
-                Divider()
-                if items.isEmpty {
-                    Text("Drag files between the panes, from Finder, or to Finder to transfer them.")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 90)
-                } else {
-                    List(items) { snapshot in
-                        TransferRow(snapshot: snapshot, center: center)
-                    }
-                    .listStyle(.plain)
-                    .frame(height: min(220, CGFloat(items.count) * 54 + 8))
+                        .buttonStyle(ClassicBarButtonStyle())
                 }
             }
         }
-        .background(.bar)
     }
+}
 
-    private func summary(_ items: [TransferSnapshot]) -> String {
+enum TransferSummary {
+    static func text(_ items: [TransferSnapshot]) -> String {
         let active = items.filter(\.status.isActive)
         guard !active.isEmpty else {
             let failed = items.filter { if case .failed = $0.status { true } else { false } }.count
-            return failed > 0 ? "\(failed) failed" : ""
+            return failed > 0 ? "\(failed) failed" : (items.isEmpty ? "No transfers" : "All done")
         }
         let speed = active.reduce(0) { $0 + $1.bytesPerSecond }
         var text = "\(active.count) active"
         if speed > 0 { text += " · \(TransferFormat.bytes(Int64(speed)))/s" }
         return text
+    }
+
+    static func fraction(_ items: [TransferSnapshot]) -> Double? {
+        let active = items.filter { $0.status.isActive }
+        let total = active.reduce(Int64(0)) { $0 + $1.totalBytes }
+        guard total > 0 else { return nil }
+        return Double(active.reduce(Int64(0)) { $0 + $1.transferredBytes }) / Double(total)
     }
 }
 
