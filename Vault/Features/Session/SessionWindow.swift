@@ -246,8 +246,9 @@ struct SessionView: View {
                 .help("Open a terminal in this folder (⌃⌘T)")
                 .disabled(active == nil)
             Button {
+                let showing = model.layout == .dual && model.sidebarTab == .transfers
                 model.layout = .dual
-                model.sidebarTab = model.sidebarTab == .transfers ? .local : .transfers
+                model.sidebarTab = showing ? .local : .transfers
             } label: {
                 Label("Transfers", systemImage: "arrow.up.arrow.down.circle")
             }

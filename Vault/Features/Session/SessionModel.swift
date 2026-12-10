@@ -95,8 +95,6 @@ final class SessionModel {
     /// Conflict shown in the sheet; more may be waiting in `conflictQueue`.
     private(set) var pendingConflict: TransferConflict?
     var sidebarTab: SidebarTab = .local
-    /// Set when this window queues transfers; the bottom bar shows their progress.
-    private(set) var hasQueuedTransfers = false
     /// Owner id of this window's transfers.
     let windowID = UUID()
 
@@ -326,7 +324,6 @@ final class SessionModel {
             await self?.askConflict(conflict) ?? ConflictResolution(action: .skip)
         }
         let work: @MainActor () async -> Void = { [weak self] in
-            self?.hasQueuedTransfers = true
             let ids = await manager.enqueue(
                 requests, from: source, to: destination.endpoint, owner: owner, resolver: resolver)
             for id in ids {

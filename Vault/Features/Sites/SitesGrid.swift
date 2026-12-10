@@ -19,7 +19,9 @@ struct SitesGrid<CardMenu: View>: View {
                     ForEach(connections) { connection in
                         SiteCard(connection: connection, isSelected: selection == connection.id, width: cardWidth)
                             .onTapGesture(count: 2) { onOpen(connection) }
-                            .onTapGesture { selection = connection.id }
+                            .simultaneousGesture(TapGesture().onEnded { selection = connection.id })
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { onOpen(connection) }
                             .contextMenu { cardMenu(connection) }
                             .help("Double-click to connect")
                     }

@@ -85,43 +85,6 @@ struct PaneView: View {
     private func report(_ error: Error) { env.present(error, title: "Could not rename") }
 }
 
-/// Clickable breadcrumbs: / › home › user › site
-struct PathBar: View {
-    let path: RemotePath
-    let onSelect: (RemotePath) -> Void
-
-    var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 2) {
-                    ForEach(path.ancestry, id: \.self) { crumb in
-                        if !crumb.isRoot {
-                            Image(systemName: "chevron.compact.right")
-                                .foregroundStyle(.tertiary)
-                                .accessibilityHidden(true)
-                        }
-                        Button(crumb.isRoot ? "/" : crumb.lastComponent) { onSelect(crumb) }
-                            .buttonStyle(.borderless)
-                            .foregroundStyle(crumb == path ? .primary : .secondary)
-                            .accessibilityLabel(crumb.isRoot ? "Root folder" : crumb.lastComponent)
-                            .id(crumb)
-                    }
-                }
-                .padding(.vertical, 3)
-            }
-            .onChange(of: path) { _, new in proxy.scrollTo(new, anchor: .trailing) }
-            .onAppear { proxy.scrollTo(path, anchor: .trailing) }
-        }
-        .frame(maxWidth: .infinity)
-        .contextMenu {
-            Button("Copy Path") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(path.string, forType: .string)
-            }
-        }
-    }
-}
-
 struct StatusBar: View {
     let pane: FilePaneModel
     let state: SessionState?
@@ -129,7 +92,8 @@ struct StatusBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if let state { stateIndicator(state) }
+            // "Connected" already shows in the window's bottom bar; repeat only problems.
+            if let state, state != .connected { stateIndicator(state) }
             Spacer()
             if pane.isLoading || pane.busyOperations > 0 {
                 ProgressView().controlSize(.small)

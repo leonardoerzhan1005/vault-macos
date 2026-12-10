@@ -140,10 +140,8 @@ struct SessionInfoView: View {
                 if model.target.isProduction {
                     Label("Production server", systemImage: "exclamationmark.shield.fill").foregroundStyle(.red)
                 }
-                Button("Copy SSH Command") {
-                    let endpoint = model.target.endpoint
-                    env.clipboard.copy(endpoint.port == 22 ? "ssh \(endpoint.username)@\(endpoint.host)"
-                                       : "ssh -p \(endpoint.port) \(endpoint.username)@\(endpoint.host)")
+                if let command = TerminalLauncher.sshCommand(for: model.target.endpoint) {
+                    Button("Copy SSH Command") { env.clipboard.copy(command) }
                 }
             }
             Section("Editing") {
@@ -193,7 +191,7 @@ struct SessionBottomBar: View {
             .help("Actions")
             if let pane = model.activePane {
                 Button {
-                    model.perform(.copyURL, items: pane.selectedItems.isEmpty ? [] : pane.selectedItems, in: pane)
+                    model.perform(.copyURL, items: pane.selectedItems, in: pane)
                 } label: {
                     Label("Copy Link", systemImage: "link")
                 }
@@ -222,7 +220,13 @@ struct SessionBottomBar: View {
                 .buttonStyle(ClassicBarButtonStyle())
             }
             Text(statusText).foregroundStyle(.secondary).lineLimit(1)
+                .help(failureMessage ?? statusText)
         }
+    }
+
+    private var failureMessage: String? {
+        if case .failed(let message) = model.state { return message }
+        return nil
     }
 
     private var statusText: String {

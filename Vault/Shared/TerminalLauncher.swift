@@ -31,6 +31,15 @@ enum TerminalApp: String, CaseIterable, Identifiable {
 /// starts `ssh` in the chosen folder, and opens it with Terminal or iTerm2.
 @MainActor
 enum TerminalLauncher {
+    /// `ssh user@host` for the clipboard; nil when the host or user could inject shell syntax.
+    static func sshCommand(for endpoint: SSHEndpoint) -> String? {
+        guard isSafe(endpoint.host), isSafe(endpoint.username) else { return nil }
+        var arguments = ["ssh"]
+        if endpoint.port != 22 { arguments += ["-p", String(endpoint.port)] }
+        arguments.append("\(endpoint.username)@\(endpoint.host)")
+        return arguments.joined(separator: " ")
+    }
+
     static func openSSH(endpoint: SSHEndpoint, folder: RemotePath?, identityAgent: String?) throws {
         guard isSafe(endpoint.host), isSafe(endpoint.username) else {
             throw VaultError.remote("The host or user name contains characters that cannot be passed to ssh.")
