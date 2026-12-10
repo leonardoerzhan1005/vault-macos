@@ -128,7 +128,7 @@ public final class LocalFileSystem: RemoteFileSystem, @unchecked Sendable {
         var linkTarget: RemoteItemKind?
         if kind == .symlink {
             var target = Darwin.stat()
-            if Darwin.stat(path.string, &target) == 0 { linkTarget = Self.kind(fromMode: UInt32(target.st_mode)) }
+            if stat(path.string, &target) == 0 { linkTarget = Self.kind(fromMode: UInt32(target.st_mode)) }
         }
         let modified = Date(
             timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec) + TimeInterval(info.st_mtimespec.tv_nsec) / 1e9)
