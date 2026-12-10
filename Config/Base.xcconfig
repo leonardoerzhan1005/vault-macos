@@ -1,0 +1,16 @@
+// Shared build settings for every target.
+// Put machine-specific values (DEVELOPMENT_TEAM) into Config/Local.xcconfig,
+// which is git-ignored. See Config/Local.xcconfig.example.
+
+VAULT_BUNDLE_PREFIX = dev.vault
+DEVELOPMENT_TEAM =
+CODE_SIGN_STYLE = Automatic
+
+// App Group and Keychain access group are shared with the future File Provider extension.
+VAULT_APP_GROUP = $(DEVELOPMENT_TEAM).$(VAULT_BUNDLE_PREFIX)
+VAULT_KEYCHAIN_GROUP = $(DEVELOPMENT_TEAM).$(VAULT_BUNDLE_PREFIX).shared
+
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+
+#include? "Local.xcconfig"

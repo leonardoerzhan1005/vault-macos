@@ -1,0 +1,4 @@
+// Copy to Config/Local.xcconfig and fill in. Never commit Local.xcconfig.
+DEVELOPMENT_TEAM = ABCDE12345
+// Optional: your own reverse-DNS prefix.
+// VAULT_BUNDLE_PREFIX = com.example

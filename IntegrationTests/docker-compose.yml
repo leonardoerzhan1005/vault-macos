@@ -1,0 +1,20 @@
+# OpenSSH server for integration tests (stage 2+). `make it` starts it.
+services:
+  sshd:
+    image: lscr.io/linuxserver/openssh-server:latest
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Etc/UTC
+      - USER_NAME=vault
+      - USER_PASSWORD=vault-test
+      - PASSWORD_ACCESS=true
+      - PUBLIC_KEY_DIR=/keys
+    volumes:
+      - ./fixtures/keys:/keys:ro
+    ports:
+      - "2222:2222"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 2222 || exit 1"]
+      interval: 2s
+      retries: 30
