@@ -11,6 +11,9 @@ struct SessionWindow: View {
     @Environment(LockController.self) private var lock
     @Query private var connections: [Connection]
     let request: SessionRequest?
+    /// Once a session has been shown it stays alive under the lock screen: locking must not
+    /// cancel transfers or drop edits that are still uploading.
+    @State private var hasUnlocked = false
 
     init(request: SessionRequest?) {
         self.request = request
@@ -20,12 +23,21 @@ struct SessionWindow: View {
 
     var body: some View {
         Group {
-            if lock.isLocked {
-                LockView()
-            } else if let connection = connections.first {
+            if let connection = connections.first, hasUnlocked || !lock.isLocked {
                 SessionView(target: SessionTarget(connection), startPath: request?.path)
                     .navigationTitle(connection.name)
                     .navigationSubtitle(connection.address)
+                    .overlay {
+                        if lock.isLocked {
+                            LockView()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(.windowBackground)
+                        }
+                    }
+                    .toolbar(lock.isLocked ? .hidden : .visible, for: .windowToolbar)
+                    .accessibilityHidden(lock.isLocked)
+            } else if lock.isLocked {
+                LockView()
             } else if request == nil {
                 ServerPicker()
             } else {
@@ -35,6 +47,9 @@ struct SessionWindow: View {
         }
         .frame(minWidth: 720, minHeight: 380)
         .background(WindowAccessor { SessionTabs.adopt($0) })
+        .onChange(of: lock.isLocked, initial: true) { _, locked in
+            if !locked { hasUnlocked = true }
+        }
     }
 }
 
@@ -94,7 +109,7 @@ struct SessionView: View {
         }
         .confirmationDialog(
             model.confirmation?.title ?? "",
-            isPresented: Binding(get: { model.confirmation != nil }, set: { if !$0 { model.confirmation = nil } }),
+            isPresented: Binding(get: { model.confirmation != nil }, set: { if !$0 { model.dismissConfirmation() } }),
             titleVisibility: .visible,
             presenting: model.confirmation
         ) { pending in

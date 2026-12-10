@@ -133,6 +133,7 @@ public actor TransferManager {
     /// Removes a finished transfer from the list.
     public func remove(_ id: UUID) {
         guard let job = jobs[id], job.snapshot.status.isFinished else { return }
+        removePartial(job)
         jobs[id] = nil
         order.removeAll { $0 == id }
         dropUnusedBatches()
@@ -144,7 +145,10 @@ public actor TransferManager {
             guard let snapshot = jobs[id]?.snapshot else { return false }
             return snapshot.status.isFinished && (owner == nil || snapshot.owner == owner)
         }
-        for id in finished { jobs[id] = nil }
+        for id in finished {
+            if let job = jobs[id] { removePartial(job) }
+            jobs[id] = nil
+        }
         order.removeAll { finished.contains($0) }
         dropUnusedBatches()
         publish()
@@ -289,11 +293,14 @@ public actor TransferManager {
             }
         }
 
+        // One part file per job: two jobs to the same place never share (and corrupt) it,
+        // and a part left by some earlier run is never trusted for resuming.
         let part = job.options.writeDirectly
             ? destination
-            : destination.parent.appending(".\(destination.lastComponent).vaultpart")
+            : destination.parent.appending(".\(destination.lastComponent).\(job.id.uuidString.prefix(8)).vaultpart")
         var offset: Int64 = 0
-        if let partial = try? await fs.stat(part), partial.kind == .file, partial.size <= unit.source.size {
+        if job.currentPart == part, let partial = try? await fs.stat(part), partial.kind == .file,
+           partial.size <= unit.source.size, await Self.isUnchanged(unit.source, in: job.source.fileSystem) {
             offset = partial.size
         }
         job.currentPart = part
@@ -409,6 +416,12 @@ public actor TransferManager {
 
     private static func message(for error: Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+    }
+
+    /// Resuming appends to what was copied before, so the source must still be the same file.
+    private static func isUnchanged(_ source: RemoteItem, in fs: any RemoteFileSystem) async -> Bool {
+        guard let current = try? await fs.stat(source.path) else { return false }
+        return current.size == source.size && current.modified == source.modified
     }
 
     private func removePartial(_ job: Job) {

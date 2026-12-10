@@ -58,6 +58,19 @@ public final class LocalFileSystem: RemoteFileSystem, @unchecked Sendable {
         }
     }
 
+    /// Moves to the Trash only. Throws `TrashUnavailable` where there is no Trash (network
+    /// volumes), so the caller can ask before deleting for good.
+    public func trash(_ path: RemotePath) async throws {
+        guard FileManager.default.fileExists(atPath: path.string) || (try? FileManager.default.destinationOfSymbolicLink(atPath: path.string)) != nil else {
+            throw VaultError.noSuchFile(path.string)
+        }
+        do {
+            try FileManager.default.trashItem(at: URL(fileURLWithPath: path.string), resultingItemURL: nil)
+        } catch {
+            throw TrashUnavailable(path: path.string)
+        }
+    }
+
     public func delete(_ path: RemotePath, recursive: Bool) async throws {
         let url = URL(fileURLWithPath: path.string)
         var isDirectory: ObjCBool = false
@@ -196,4 +209,10 @@ final class NameCache: @unchecked Sendable {
             return name
         }
     }
+}
+
+/// The item could not be moved to the Trash (e.g. on a network volume).
+public struct TrashUnavailable: LocalizedError, Sendable {
+    public let path: String
+    public var errorDescription: String? { "“\((path as NSString).lastPathComponent)” can’t be moved to the Trash." }
 }

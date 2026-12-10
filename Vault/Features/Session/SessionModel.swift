@@ -90,7 +90,12 @@ final class SessionModel {
     private(set) var hostKeyChallenge: HostKeyChallenge?
     var layout: PaneLayout = .dual
     var activeKind: PaneKind = .remote
-    var confirmation: PendingConfirmation?
+    /// The question on screen. Others wait in `confirmationQueue`, so a background
+    /// question (e.g. from an editor upload) never replaces the one being answered.
+    private(set) var confirmation: PendingConfirmation?
+    @ObservationIgnored private var confirmationQueue: [PendingConfirmation] = []
+    @ObservationIgnored private var lastDismissal: ContinuousClock.Instant?
+    @ObservationIgnored private var isPresentingSoon = false
     var permissionsRequest: PermissionsRequest?
     /// Conflict shown in the sheet; more may be waiting in `conflictQueue`.
     private(set) var pendingConflict: TransferConflict?
@@ -249,7 +254,19 @@ final class SessionModel {
             }
             confirm(pane.kind == .local ? "Move \(what) to the Trash?" : "Delete \(what)?", message,
                     pane.kind == .local ? "Move to Trash" : "Delete", destructive: true) {
-                await self.runAsync("Could not delete") { try await pane.delete(items) }
+                do {
+                    try await pane.delete(items)
+                } catch let error as TrashUnavailable {
+                    // Never delete for good silently: ask again.
+                    self.confirm("Delete immediately?",
+                                 "\(error.errorDescription ?? "The items can’t be moved to the Trash.") They will be deleted permanently. This cannot be undone.",
+                                 "Delete", destructive: true) {
+                        let remaining = items.filter { FileManager.default.fileExists(atPath: $0.path.string) }
+                        await self.runAsync("Could not delete") { try await pane.delete(remaining, permanently: true) }
+                    }
+                } catch {
+                    self.env?.present(error, title: "Could not delete")
+                }
             }
         case .permissions:
             guard !items.isEmpty else { return }
@@ -480,8 +497,32 @@ final class SessionModel {
         _ title: String, _ message: String, _ confirmTitle: String, destructive: Bool,
         _ action: @escaping @MainActor () async -> Void
     ) {
-        confirmation = PendingConfirmation(
-            title: title, message: message, confirmTitle: confirmTitle, isDestructive: destructive, action: action)
+        confirmationQueue.append(PendingConfirmation(
+            title: title, message: message, confirmTitle: confirmTitle, isDestructive: destructive, action: action))
+        presentNextConfirmation()
+    }
+
+    /// Called when the dialog closes (answered or cancelled).
+    func dismissConfirmation() {
+        confirmation = nil
+        lastDismissal = .now
+        presentNextConfirmation()
+    }
+
+    private func presentNextConfirmation() {
+        guard confirmation == nil, !isPresentingSoon, !confirmationQueue.isEmpty else { return }
+        // Right after a dialog closes, wait for its animation, or AppKit drops the next one.
+        if let lastDismissal, ContinuousClock.now - lastDismissal < .milliseconds(400) {
+            isPresentingSoon = true
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(400))
+                guard let self else { return }
+                self.isPresentingSoon = false
+                self.presentNextConfirmation()
+            }
+            return
+        }
+        confirmation = confirmationQueue.removeFirst()
     }
 
     private func run(_ failureTitle: String, _ body: @escaping @MainActor () async throws -> Void) {

@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import VaultCache
+import VaultLocal
 import VaultModels
 import VaultTransfers
 
@@ -124,10 +125,16 @@ final class FilePaneModel {
         selection = [target]
     }
 
-    func delete(_ items: [RemoteItem]) async throws {
+    /// Remote: deletes. Local: moves to the Trash, and throws `TrashUnavailable` instead of
+    /// deleting for good when the volume has no Trash (unless `permanently`).
+    func delete(_ items: [RemoteItem], permanently: Bool = false) async throws {
         try await run {
             for item in items {
-                try await self.fileSystem.delete(item.path, recursive: item.kind == .directory)
+                if self.kind == .local, !permanently, let local = self.fileSystem as? LocalFileSystem {
+                    try await local.trash(item.path)
+                } else {
+                    try await self.fileSystem.delete(item.path, recursive: item.kind == .directory)
+                }
             }
         }
         selection.subtract(items.map(\.path))
@@ -168,15 +175,20 @@ final class FilePaneModel {
 
     /// Fetches the current folder from the server, bypassing the cache, and waits for it.
     func reloadNow() async {
-        let key = CacheKey(connectionID: cacheID, path: path)
+        let folder = path
+        let key = CacheKey(connectionID: cacheID, path: folder)
         await cache.invalidate(key)
         loadTask?.cancel()
         do {
-            let items = try await fileSystem.list(path)
+            let items = try await fileSystem.list(folder)
             await cache.store(items, for: key)
+            // The user may have moved on while this was loading: never show this folder's
+            // items under another folder's path.
+            guard path == folder else { return }
             apply(items, stale: false)
             errorMessage = nil
         } catch {
+            guard path == folder else { return }
             errorMessage = error.localizedDescription
         }
         isLoading = false

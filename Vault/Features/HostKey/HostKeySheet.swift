@@ -23,7 +23,7 @@ struct HostKeySheet: View {
                     Text(isChanged ? "Server identity has changed!" : "New server")
                         .font(.title3.weight(.semibold))
                     Text(isChanged
-                         ? "The key of \(hostLabel) is different from the one saved earlier. Someone may be intercepting the connection, or the server was reinstalled. Do not continue unless the server's administrator confirms the new fingerprint."
+                         ? "The key of \(hostLabel) is different from the one saved earlier. Someone may be intercepting the connection, or the server was reinstalled. Vault did not connect. If the administrator confirms the new fingerprint, remove the old key in Settings → Known Hosts and connect again."
                          : "This is the first connection to \(hostLabel). Check that the fingerprint matches the one your administrator or hosting provider shows.")
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -43,8 +43,7 @@ struct HostKeySheet: View {
             HStack {
                 Spacer()
                 if isChanged {
-                    Button("Trust New Key", role: .destructive) { onAnswer(true) }
-                    Button("Disconnect") { onAnswer(false) }
+                    Button("Close") { onAnswer(false) }
                         .keyboardShortcut(.defaultAction)
                 } else {
                     Button("Cancel", role: .cancel) { onAnswer(false) }

@@ -38,14 +38,15 @@ public actor KnownHostsStore {
     public func verdict(host: String, port: Int, key: SSHPublicKey) throws -> HostKeyVerdict {
         let known = try load()[Self.hostKey(host: host, port: port)] ?? []
         if known.contains(where: { $0.blob == key.blob }) { return .trusted }
-        // Only a key of the same type counts as "changed"; a new type is a first sighting.
-        if let previous = known.first(where: { $0.keyType == key.keyType }) {
-            return .changed(previousFingerprint: previous.fingerprint)
-        }
-        return .unknown
+        // Any other key for a host we already know is "changed", including a key of a new
+        // type: an attacker can simply offer a type we have not stored yet.
+        guard !known.isEmpty else { return .unknown }
+        let previous = known.first(where: { $0.keyType == key.keyType }) ?? known[0]
+        return .changed(previousFingerprint: previous.fingerprint)
     }
 
-    /// Trusts `key` for host:port, replacing any previous key of the same type.
+    /// Trusts `key` for host:port (first connection only: a changed key is never trusted
+    /// from the connect flow; the user forgets the old entry in Settings first).
     public func trust(host: String, port: Int, key: SSHPublicKey) throws {
         var all = try load()
         let name = Self.hostKey(host: host, port: port)

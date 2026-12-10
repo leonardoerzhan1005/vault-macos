@@ -33,7 +33,7 @@ public enum BackupCrypto {
     public static func decrypt(_ file: Data, password: String) throws -> Data {
         guard let envelope = try? JSONDecoder().decode(Envelope.self, from: file),
               envelope.format == "vault-backup", envelope.version == 1, envelope.kdf == "pbkdf2-sha256",
-              envelope.iterations >= 100_000, envelope.salt.count >= 16
+              (100_000...10_000_000).contains(envelope.iterations), envelope.salt.count >= 16
         else { throw VaultError.backupCorrupted }
         let key = try deriveKey(password: password, salt: envelope.salt, iterations: envelope.iterations)
         do {

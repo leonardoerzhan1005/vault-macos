@@ -53,6 +53,8 @@ public enum OpenSSHKeyParser {
             var options = SSHReader(kdfOptions)
             let salt = try options.readString()
             let rounds = try options.readUInt32()
+            // A crafted file must fail cleanly, not crash (0) or hang for hours (huge).
+            guard (1...10_000).contains(rounds) else { throw VaultError.keyMalformed }
             let derived = BcryptPBKDF.deriveKey(
                 password: Array(passphrase.utf8), salt: salt,
                 keyLength: keyLength + 16, rounds: Int(rounds))
@@ -138,7 +140,8 @@ public enum OpenSSHKeyParser {
         }
         let begin = "-----BEGIN OPENSSH PRIVATE KEY-----"
         let end = "-----END OPENSSH PRIVATE KEY-----"
-        guard let start = trimmed.range(of: begin), let stop = trimmed.range(of: end) else {
+        guard let start = trimmed.range(of: begin), let stop = trimmed.range(of: end),
+              start.upperBound <= stop.lowerBound else {
             throw VaultError.keyMalformed
         }
         let body = trimmed[start.upperBound..<stop.lowerBound].filter { !$0.isWhitespace }

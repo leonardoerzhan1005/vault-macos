@@ -13,6 +13,12 @@ struct SSHSignerTests {
         return (try reader.readUTF8(), try reader.readString())
     }
 
+    @Test func brokenRSAPrimesAreRejectedNotCrashing() {
+        #expect(BigUInt(bytes: []).minusOneUnderflows)
+        #expect(BigUInt(bytes: [1]).minusOneUnderflows)
+        #expect(!BigUInt(bytes: [3]).minusOneUnderflows)
+    }
+
     @Test func ed25519() throws {
         let key = Curve25519.Signing.PrivateKey()
         let blob = try SSHSigner.sign(message, with: .ed25519(seed: key.rawRepresentation))

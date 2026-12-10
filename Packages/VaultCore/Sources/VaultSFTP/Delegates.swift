@@ -81,9 +81,17 @@ final class HostKeyDelegate: NIOSSHClientServerAuthenticationDelegate, @unchecke
                     validationCompletePromise.succeed(())
                     return
                 }
-                let accepted = await approve(HostKeyChallenge(host: host, port: port, key: key, verdict: verdict))
-                guard accepted else {
-                    if case .changed = verdict { self.record(.changedRejected) } else { self.record(.rejected) }
+                let challenge = HostKeyChallenge(host: host, port: port, key: key, verdict: verdict)
+                if case .changed = verdict {
+                    // Hard stop: never continue with a changed key, whatever the UI answers.
+                    // The user removes the old key in Settings → Known Hosts to accept a new one.
+                    _ = await approve(challenge)
+                    self.record(.changedRejected)
+                    validationCompletePromise.fail(VaultError.hostKeyRejected)
+                    return
+                }
+                guard await approve(challenge) else {
+                    self.record(.rejected)
                     validationCompletePromise.fail(VaultError.hostKeyRejected)
                     return
                 }

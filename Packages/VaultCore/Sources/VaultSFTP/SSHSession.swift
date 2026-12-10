@@ -84,6 +84,15 @@ public actor SSHSession {
         return try await client.openSFTP()
     }
 
+    /// Runs a shell command. Integration tests only (fixtures such as symlinks, which SFTP
+    /// cannot create here); the app itself never runs remote commands.
+    func runForTesting(_ command: String) async throws -> String {
+        _ = try await sftp()
+        guard let client else { throw VaultError.notConnected }
+        let buffer = try await client.executeCommand(command)
+        return buffer.getString(at: buffer.readerIndex, length: buffer.readableBytes) ?? ""
+    }
+
     public func homeDirectory() async throws -> RemotePath {
         let sftp = try await self.sftp()
         do {

@@ -25,14 +25,18 @@ struct KnownHostsStoreTests {
         let reloaded = KnownHostsStore(fileURL: url)
         let other = try OpenSSHKeyParser.parse(KeyFixtures.ed25519Plain, passphrase: nil).publicKey
         #expect(try await reloaded.verdict(host: "h", port: 2222, key: ed) == .trusted)
-        // Another ed25519 key for the same host = changed. A different key type = unknown.
+        // Another key for the same host = changed, whatever its type.
         let fake = SSHPublicKey(blob: other.blob + Data([0]), comment: "")
         if case .changed(let fp) = try await reloaded.verdict(host: "h", port: 2222, key: fake) {
             #expect(fp == ed.fingerprint)
         } else {
             Issue.record("expected .changed")
         }
-        #expect(try await reloaded.verdict(host: "h", port: 2222, key: ec) == .unknown)
+        if case .changed(let fp) = try await reloaded.verdict(host: "h", port: 2222, key: ec) {
+            #expect(fp == ed.fingerprint)
+        } else {
+            Issue.record("a new key type for a known host must count as changed")
+        }
         let text = try String(contentsOf: url, encoding: .utf8)
         #expect(text.contains("[h]:2222 ssh-ed25519 "))
     }
@@ -56,7 +60,7 @@ struct KnownHostsStoreTests {
         try await store.trust(host: "h", port: 2222, key: ed)
         try await store.trust(host: "h", port: 2222, key: ec)
         try await store.forget(hostEntry: "[h]:2222", keyType: ed.keyType)
-        #expect(try await store.verdict(host: "h", port: 2222, key: ed) == .unknown)
+        #expect(try await store.verdict(host: "h", port: 2222, key: ed) != .trusted)
         #expect(try await store.verdict(host: "h", port: 2222, key: ec) == .trusted)
         try await store.forget(hostEntry: "[h]:2222", keyType: ec.keyType)
         #expect(try await store.allEntries().isEmpty)

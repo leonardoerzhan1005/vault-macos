@@ -30,7 +30,9 @@ public final class SFTPFileSystem: RemoteFileSystem {
         var items: [RemoteItem] = []
         items.reserveCapacity(names.reduce(0) { $0 + $1.components.count })
         var symlinks: [Int] = []
-        for component in names.flatMap(\.components) where component.filename != "." && component.filename != ".." {
+        // A hostile or broken server could send "a/b" or "../x": such names would make
+        // paths outside this folder (endless recursion, deleting a parent). Skip them.
+        for component in names.flatMap(\.components) where Self.isPlainName(component.filename) {
             let item = Self.item(from: component, in: path)
             if item.kind == .symlink { symlinks.append(items.count) }
             items.append(item)
@@ -90,16 +92,39 @@ public final class SFTPFileSystem: RemoteFileSystem {
         try await perform(from) { try await $0.rename(at: from.string, to: to.string) }
     }
 
-    public func delete(_ path: RemotePath, recursive: Bool) async throws {
-        let item = try await stat(path)
-        guard item.kind == .directory else {
-            try await perform(path) { try await $0.remove(at: path.string) }
-            return
+    static func isPlainName(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")
+    }
+
+    /// The entry itself, without following a symlink. Citadel has no LSTAT request, so this
+    /// reads the parent folder: READDIR reports links as links.
+    func entry(_ path: RemotePath) async throws -> RemoteItem {
+        if path.isRoot { return try await stat(path) }
+        guard let item = try await list(path.parent).first(where: { $0.path == path }) else {
+            throw VaultError.noSuchFile(path.string)
         }
+        return item
+    }
+
+    public func delete(_ path: RemotePath, recursive: Bool) async throws {
+        // STAT follows links, so a link to a folder looks like a folder: confirm with the
+        // entry itself before emptying anything. A link (even a broken one) is just removed.
+        if let followed = try? await stat(path), followed.kind == .directory, try await entry(path).kind == .directory {
+            try await deleteDirectory(path, recursive: recursive)
+        } else {
+            try await perform(path) { try await $0.remove(at: path.string) }
+        }
+    }
+
+    private func deleteDirectory(_ path: RemotePath, recursive: Bool) async throws {
         if recursive {
             for child in try await list(path) {
-                // Symlinks are removed as links, never followed.
-                try await delete(child.path, recursive: child.kind == .directory)
+                if child.kind == .directory {
+                    try await deleteDirectory(child.path, recursive: true)
+                } else {
+                    // Files and symlinks (to folders too) go as entries; links are never followed.
+                    try await perform(child.path) { try await $0.remove(at: child.path.string) }
+                }
             }
         }
         try await perform(path) { try await $0.rmdir(at: path.string) }

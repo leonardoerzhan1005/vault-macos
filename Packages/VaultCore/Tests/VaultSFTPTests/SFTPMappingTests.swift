@@ -13,6 +13,14 @@ struct SFTPMappingTests {
         #expect(SFTPFileSystem.kind(fromMode: nil) == .other)
     }
 
+    @Test func rejectsNamesThatLeaveTheFolder() {
+        #expect(SFTPFileSystem.isPlainName("index.html"))
+        #expect(SFTPFileSystem.isPlainName("..hidden"))
+        for bad in ["", ".", "..", "a/b", "../etc", "x/..", "a\0b"] {
+            #expect(!SFTPFileSystem.isPlainName(bad), "\(bad)")
+        }
+    }
+
     @Test func itemFromListingEntry() {
         var attributes = SFTPFileAttributes(
             size: 4096,

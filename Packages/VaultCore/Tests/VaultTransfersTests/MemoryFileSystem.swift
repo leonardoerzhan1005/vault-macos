@@ -9,6 +9,8 @@ final class MemoryFileSystem: RemoteFileSystem, @unchecked Sendable {
     private var failNextUploadAfter: Int?
     private(set) var uploadOffsets: [Int64] = []
     var delay: Duration = .zero
+    /// Called when the simulated connection drop happens (to change the source meanwhile).
+    var onUploadFailure: (@Sendable () -> Void)?
 
     func put(_ path: String, _ text: String, modified: Date = Date()) {
         lock.withLock { files[path] = (Data(text.utf8), modified) }
@@ -74,6 +76,7 @@ final class MemoryFileSystem: RemoteFileSystem, @unchecked Sendable {
                 failNextUploadAfter = nil
                 data.append(remaining.prefix(limit))
                 files[path.string] = (data, Date())
+                onUploadFailure?()
                 throw VaultError.connectionLost
             }
             data.append(remaining)

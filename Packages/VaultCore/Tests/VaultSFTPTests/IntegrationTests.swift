@@ -129,4 +129,32 @@ struct SFTPIntegrationTests {
         #expect(try String(contentsOf: back.appending(path: "index.html"), encoding: .utf8) == "<h1>hi</h1>")
         try await remoteFS.delete(target, recursive: true)
     }
+
+    /// Deleting must remove links as links: never the folder a link points to.
+    @Test func deleteNeverFollowsSymlinks() async throws {
+        let session = makeSession()
+        try await session.connect()
+        let fs = SFTPFileSystem(session: session)
+        let home = try await session.homeDirectory()
+        let dir = home.appending("vault-links-\(UUID().uuidString.prefix(8))")
+        let d = dir.string
+        _ = try await session.runForTesting(
+            "mkdir -p '\(d)/target' '\(d)/tree' && echo keep > '\(d)/target/keep.txt' && ln -s target '\(d)/link' "
+                + "&& ln -s /nonexistent '\(d)/broken' && ln -s ../target '\(d)/tree/inner'")
+        let keep = dir.appending("target").appending("keep.txt")
+
+        try await fs.delete(dir.appending("link"), recursive: true)
+        #expect(try await fs.stat(keep).size == 5)
+        await #expect(throws: (any Error).self) { try await fs.entry(dir.appending("link")) }
+
+        try await fs.delete(dir.appending("broken"), recursive: false)
+        await #expect(throws: (any Error).self) { try await fs.entry(dir.appending("broken")) }
+
+        try await fs.delete(dir.appending("tree"), recursive: true)
+        #expect(try await fs.stat(keep).size == 5)
+
+        try await fs.delete(dir, recursive: true)
+        await #expect(throws: (any Error).self) { try await fs.stat(dir) }
+        await session.close()
+    }
 }

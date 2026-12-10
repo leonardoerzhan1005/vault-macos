@@ -80,6 +80,28 @@ struct TransferManagerTests {
         #expect(remote.offsets == [0, 4000])
     }
 
+    @Test func restartsInsteadOfResumingWhenTheSourceChanged() async throws {
+        let dir = try makeLocalTree()
+        defer { try? FileManager.default.removeItem(atPath: dir.string) }
+        let url = URL(fileURLWithPath: dir.appending("big.bin").string)
+        try Data(String(repeating: "a", count: 10_000).utf8).write(to: url)
+        let changed = String(repeating: "b", count: 12_000)
+        let remote = MemoryFileSystem()
+        remote.failNextUpload(after: 4000)
+        remote.onUploadFailure = { try? Data(changed.utf8).write(to: url) }
+        let (mac, server) = endpoints(remote)
+        let manager = TransferManager(retryBaseDelay: .milliseconds(10))
+        let item = try await local.stat(dir.appending("big.bin"))
+        let ids = await manager.enqueue(
+            [TransferRequest(item: item, destination: RemotePath("/big.bin"))],
+            from: mac, to: server, owner: UUID(), resolver: Self.never)
+        _ = await manager.waitUntilFinished(ids[0])
+        // Never a mix of the old first 4000 bytes and the new rest.
+        #expect(remote.offsets == [0, 0])
+        #expect(remote.text("/big.bin") == changed)
+        #expect(!remote.allPaths.contains { $0.hasSuffix(".vaultpart") })
+    }
+
     @Test func conflictsAskOnceWhenApplyToAll() async throws {
         let dir = try makeLocalTree()
         defer { try? FileManager.default.removeItem(atPath: dir.string) }

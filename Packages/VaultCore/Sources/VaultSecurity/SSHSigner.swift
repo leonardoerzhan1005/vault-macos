@@ -62,6 +62,11 @@ public enum SSHSigner {
 
     /// Builds a Security-framework RSA key from OpenSSH components (PKCS#1 DER).
     static func rsaKey(_ parts: RSAComponents) throws -> SecKey {
+        // p or q of 0 or 1 (a broken or crafted key) would underflow in minusOne().
+        let p = BigUInt(bytes: Array(parts.p)), q = BigUInt(bytes: Array(parts.q))
+        guard !p.minusOneUnderflows, !q.minusOneUnderflows, !parts.privateExponent.isEmpty else {
+            throw VaultError.keyMalformed
+        }
         let d = BigUInt(bytes: Array(parts.privateExponent))
         let dp = d.mod(BigUInt(bytes: Array(parts.p)).minusOne())
         let dq = d.mod(BigUInt(bytes: Array(parts.q)).minusOne())
@@ -123,6 +128,9 @@ struct BigUInt: Equatable {
         self.limbs = limbs
         normalize()
     }
+
+    /// True for 0 and 1: "minus one" would underflow or leave a zero modulus.
+    var minusOneUnderflows: Bool { bitWidth <= 1 }
 
     init(bytes: [UInt8]) {
         var limbs: [UInt32] = []
