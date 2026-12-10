@@ -1,8 +1,10 @@
 name: CI
 
+# macOS minutes are expensive on private repos: CI runs on main and on pull requests only.
+# Feature branches are built on the developer's Mac.
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
 
 concurrency:

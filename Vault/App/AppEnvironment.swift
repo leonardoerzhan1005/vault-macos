@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftData
+import VaultCache
 import VaultModels
 import VaultSecurity
 import VaultStore
@@ -44,12 +45,20 @@ final class AppEnvironment {
     let keys: KeyStore
     let lock: LockController
     let clipboard = ClipboardGuard()
+    let knownHosts: KnownHostsStore
+    let directoryCache: DirectoryCache
 
     var activeSheet: AppSheet?
     var presentedError: PresentedError?
 
-    init(modelContainer: ModelContainer, keychain: any KeychainService, gate: BiometricGate) {
+    init(
+        modelContainer: ModelContainer, keychain: any KeychainService, gate: BiometricGate,
+        knownHosts: KnownHostsStore = KnownHostsStore(fileURL: KnownHostsStore.defaultURL()),
+        directoryCache: DirectoryCache = DirectoryCache()
+    ) {
         self.modelContainer = modelContainer
+        self.knownHosts = knownHosts
+        self.directoryCache = directoryCache
         self.keychain = keychain
         self.gate = gate
         self.secrets = SecretStore(keychain: keychain, gate: gate)

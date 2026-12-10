@@ -1,0 +1,98 @@
+import Foundation
+import NIOCore
+@preconcurrency import NIOSSH
+import VaultModels
+import VaultSecurity
+
+/// Offers exactly one credential (password or private key) once.
+final class CredentialAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unchecked Sendable {
+    private let username: String
+    private let offer: NIOSSHUserAuthenticationOffer.Offer
+    private let needs: NIOSSHAvailableUserAuthenticationMethods
+    private let lock = NSLock()
+    private var offered = false
+
+    init(username: String, password: String) {
+        self.username = username
+        self.offer = .password(.init(password: password))
+        self.needs = .password
+    }
+
+    init(username: String, key: NIOSSHPrivateKey) {
+        self.username = username
+        self.offer = .privateKey(.init(privateKey: key))
+        self.needs = .publicKey
+    }
+
+    func nextAuthenticationType(
+        availableMethods: NIOSSHAvailableUserAuthenticationMethods,
+        nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>
+    ) {
+        let first = lock.withLock { () -> Bool in
+            defer { offered = true }
+            return !offered
+        }
+        guard first, availableMethods.contains(needs) else {
+            nextChallengePromise.succeed(nil)
+            return
+        }
+        nextChallengePromise.succeed(
+            NIOSSHUserAuthenticationOffer(username: username, serviceName: "", offer: offer))
+    }
+}
+
+/// Checks the server key against Vault's known_hosts and asks the user when needed.
+final class HostKeyDelegate: NIOSSHClientServerAuthenticationDelegate, @unchecked Sendable {
+    enum Outcome: Sendable { case trusted, rejected, changedRejected }
+
+    private let host: String
+    private let port: Int
+    private let knownHosts: KnownHostsStore
+    private let approve: HostKeyApprover
+    private let lock = NSLock()
+    private var _outcome: Outcome?
+
+    var outcome: Outcome? { lock.withLock { _outcome } }
+
+    init(host: String, port: Int, knownHosts: KnownHostsStore, approve: @escaping HostKeyApprover) {
+        self.host = host
+        self.port = port
+        self.knownHosts = knownHosts
+        self.approve = approve
+    }
+
+    func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
+        guard let key = SSHPublicKey(openSSHLine: String(openSSHPublicKey: hostKey)) else {
+            record(.rejected)
+            validationCompletePromise.fail(VaultError.hostKeyRejected)
+            return
+        }
+        let host = host, port = port, knownHosts = knownHosts, approve = approve
+        Task {
+            do {
+                let verdict = try await knownHosts.verdict(host: host, port: port, key: key)
+                if verdict == .trusted {
+                    self.record(.trusted)
+                    validationCompletePromise.succeed(())
+                    return
+                }
+                let accepted = await approve(HostKeyChallenge(host: host, port: port, key: key, verdict: verdict))
+                guard accepted else {
+                    if case .changed = verdict { self.record(.changedRejected) } else { self.record(.rejected) }
+                    validationCompletePromise.fail(VaultError.hostKeyRejected)
+                    return
+                }
+                try await knownHosts.trust(host: host, port: port, key: key)
+                self.record(.trusted)
+                validationCompletePromise.succeed(())
+            } catch {
+                self.record(.rejected)
+                validationCompletePromise.fail(error)
+            }
+        }
+    }
+
+    private func record(_ outcome: Outcome) {
+        lock.withLock { _outcome = outcome }
+    }
+}

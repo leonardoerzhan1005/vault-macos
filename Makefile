@@ -24,7 +24,8 @@ core-test:
 test: core-test
 
 it:
-	docker compose -f IntegrationTests/docker-compose.yml up -d --wait
+	docker compose -f IntegrationTests/docker-compose.yml up -d
+	for i in $$(seq 1 60); do nc -z 127.0.0.1 2222 && break; sleep 1; done; sleep 2
 	cd Packages/VaultCore && VAULT_IT=1 swift test; status=$$?; \
 	  cd ../.. && docker compose -f IntegrationTests/docker-compose.yml down; exit $$status
 

@@ -5,6 +5,7 @@ import VaultStore
 
 struct ConnectionDetailView: View {
     @Environment(AppEnvironment.self) private var env
+    @Environment(\.openWindow) private var openWindow
     @Query private var keys: [SSHKeyRecord]
     let connection: Connection
 
@@ -48,12 +49,13 @@ struct ConnectionDetailView: View {
             Spacer()
             Button("Edit") { env.activeSheet = .editConnection(connection.id) }
             Button {
+                openWindow(id: "session", value: connection.id)
             } label: {
                 Label("Connect", systemImage: "bolt.horizontal")
             }
             .buttonStyle(.borderedProminent)
-            .disabled(true)
-            .help("SFTP sessions arrive in the next stage")
+            .keyboardShortcut("o", modifiers: .command)
+            .help("Open an SFTP session (⌘O)")
         }
     }
 

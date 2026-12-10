@@ -71,3 +71,15 @@ struct OpenSSHKeyParserTests {
         #expect(parts.modulus.count == 256)
     }
 }
+
+struct OpenSSHKeyWriterTests {
+    @Test func rsaRoundTrip() throws {
+        let parsed = try OpenSSHKeyParser.parse(KeyFixtures.rsa2048Plain, passphrase: nil)
+        guard case .rsa(let parts) = parsed.material else { Issue.record("not rsa"); return }
+        #expect(OpenSSHKeyWriter.rsaPublicBlob(parts) == parsed.publicKey.blob)
+        let file = OpenSSHKeyWriter.unencryptedRSAFile(parts)
+        let reparsed = try OpenSSHKeyParser.parse(file, passphrase: nil)
+        #expect(reparsed.material == parsed.material)
+        #expect(reparsed.publicKey.fingerprint == KeyFixtures.rsa2048Fingerprint)
+    }
+}

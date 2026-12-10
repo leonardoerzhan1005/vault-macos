@@ -10,17 +10,39 @@ let package = Package(
         .library(name: "VaultStore", targets: ["VaultStore"]),
         .library(name: "VaultSecurity", targets: ["VaultSecurity"]),
         .library(name: "VaultImport", targets: ["VaultImport"]),
+        .library(name: "VaultCache", targets: ["VaultCache"]),
+        .library(name: "VaultSFTP", targets: ["VaultSFTP"]),
+    ],
+    dependencies: [
+        // Pinned exactly: SSH is security-critical, upgrades are deliberate.
+        .package(url: "https://github.com/orlandos-nl/Citadel.git", exact: "0.12.1"),
+        // Citadel 0.12.1 points at a third-party fork of swift-nio-ssh; we pin the
+        // maintainer's (Joannis) fork that Citadel's own Package.resolved uses.
+        .package(url: "https://github.com/Joannis/swift-nio-ssh.git", "0.3.4"..<"0.4.0"),
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.81.0"),
     ],
     targets: [
         .target(name: "VaultModels"),
         .target(name: "VaultStore", dependencies: ["VaultModels"]),
         .target(name: "VaultSecurity", dependencies: ["VaultModels"]),
         .target(name: "VaultImport", dependencies: ["VaultModels", "VaultSecurity"]),
+        .target(name: "VaultCache", dependencies: ["VaultModels"]),
+        .target(
+            name: "VaultSFTP",
+            dependencies: [
+                "VaultModels", "VaultSecurity",
+                .product(name: "Citadel", package: "Citadel"),
+                .product(name: "NIOSSH", package: "swift-nio-ssh"),
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+            ]),
 
         .testTarget(name: "VaultModelsTests", dependencies: ["VaultModels"]),
         .testTarget(name: "VaultSecurityTests", dependencies: ["VaultSecurity"]),
         .testTarget(name: "VaultImportTests", dependencies: ["VaultImport"]),
         .testTarget(name: "VaultStoreTests", dependencies: ["VaultStore"]),
+        .testTarget(name: "VaultCacheTests", dependencies: ["VaultCache"]),
+        .testTarget(name: "VaultSFTPTests", dependencies: ["VaultSFTP"]),
     ],
     swiftLanguageModes: [.v6]
 )

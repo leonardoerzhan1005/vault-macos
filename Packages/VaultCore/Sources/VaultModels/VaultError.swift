@@ -16,6 +16,20 @@ public enum VaultError: Error, Sendable, Equatable, LocalizedError {
     case backupPasswordWrong
     case backupCorrupted
     case importFailed(String)
+    // Network / SSH
+    case hostUnreachable(String)
+    case connectionRefused(String)
+    case connectionTimedOut(String)
+    case connectionLost
+    case notConnected
+    case authenticationRejected
+    case hostKeyRejected
+    case hostKeyChanged(String)
+    // Remote file system
+    case noSuchFile(String)
+    case permissionDenied(String)
+    case alreadyExists(String)
+    case remote(String)
 
     public var errorDescription: String? {
         switch self {
@@ -34,6 +48,19 @@ public enum VaultError: Error, Sendable, Equatable, LocalizedError {
         case .backupPasswordWrong: "Wrong backup password, or the backup was modified."
         case .backupCorrupted: "The backup file is damaged or has an unknown format."
         case .importFailed(let detail): "Import failed: \(detail)."
+        case .hostUnreachable(let host): "Cannot reach \(host). Check the address and your network connection."
+        case .connectionRefused(let host): "\(host) refused the connection. Is SSH running on that port?"
+        case .connectionTimedOut(let host): "\(host) did not answer in time."
+        case .connectionLost: "The connection was lost. Reconnecting…"
+        case .notConnected: "Not connected to the server."
+        case .authenticationRejected: "The server rejected the username, password or key."
+        case .hostKeyRejected: "The server's identity was not confirmed, so Vault did not connect."
+        case .hostKeyChanged(let host):
+            "The identity of \(host) has CHANGED. This can mean someone is intercepting the connection. Vault did not connect."
+        case .noSuchFile(let path): "“\(path)” does not exist."
+        case .permissionDenied(let path): "Permission denied: “\(path)”."
+        case .alreadyExists(let path): "“\(path)” already exists."
+        case .remote(let message): "Server error: \(message)"
         }
     }
 }

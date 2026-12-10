@@ -48,6 +48,10 @@ targets:
         product: VaultSecurity
       - package: VaultCore
         product: VaultImport
+      - package: VaultCore
+        product: VaultCache
+      - package: VaultCore
+        product: VaultSFTP
 
 schemes:
   Vault:

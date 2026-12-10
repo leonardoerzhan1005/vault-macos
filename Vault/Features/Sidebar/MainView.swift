@@ -13,6 +13,7 @@ struct SidebarSelection: Hashable {
 struct MainView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.modelContext) private var context
+    @Environment(\.openWindow) private var openWindow
     @Query(sort: \Connection.name) private var connections: [Connection]
     @Query(sort: [SortDescriptor(\ConnectionFolder.sortIndex), SortDescriptor(\ConnectionFolder.name)])
     private var folders: [ConnectionFolder]
@@ -109,6 +110,14 @@ struct MainView: View {
             }
         }
         .listStyle(.sidebar)
+        .contextMenu(forSelectionType: SidebarSelection.self) { items in
+            if let id = items.first?.connectionID, let connection = connections.first(where: { $0.id == id }) {
+                contextMenu(for: connection)
+            }
+        } primaryAction: { items in
+            // Double-click or Return opens a session.
+            if let id = items.first?.connectionID { openWindow(id: "session", value: id) }
+        }
         .overlay {
             if connections.isEmpty {
                 ContentUnavailableView {
@@ -130,12 +139,13 @@ struct MainView: View {
         ForEach(items) { connection in
             ConnectionRow(connection: connection)
                 .tag(SidebarSelection(section: section, connectionID: connection.id))
-                .contextMenu { contextMenu(for: connection) }
         }
     }
 
     @ViewBuilder
     private func contextMenu(for connection: Connection) -> some View {
+        Button("Connect") { openWindow(id: "session", value: connection.id) }
+        Divider()
         Button("Edit…") { env.activeSheet = .editConnection(connection.id) }
         Button(connection.isFavorite ? "Remove from Favorites" : "Add to Favorites") {
             connection.isFavorite.toggle()

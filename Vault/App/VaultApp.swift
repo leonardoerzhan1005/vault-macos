@@ -15,6 +15,14 @@ struct VaultApp: App {
         .modelContainer(env.modelContainer)
         .commands { VaultCommands(env: env, lock: env.lock) }
 
+        WindowGroup("Session", id: "session", for: UUID.self) { $connectionID in
+            SessionWindow(connectionID: connectionID)
+                .environment(env)
+                .environment(env.lock)
+        }
+        .modelContainer(env.modelContainer)
+        .defaultSize(width: 980, height: 620)
+
         Settings {
             SettingsView()
                 .environment(env)
