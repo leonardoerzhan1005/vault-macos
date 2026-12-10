@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 import VaultModels
@@ -58,14 +59,20 @@ struct LocalFileSystemTests {
         let dir = try makeDir()
         defer { try? FileManager.default.removeItem(atPath: dir.string) }
         for i in 0..<10_000 {
-            FileManager.default.createFile(atPath: dir.appending("file-\(i).txt").string, contents: nil)
+            // POSIX create: much faster than FileManager when the Mac is busy.
+            let fd = Darwin.open(dir.appending("file-\(i).txt").string, O_CREAT | O_WRONLY, 0o644)
+            if fd >= 0 { Darwin.close(fd) }
         }
         let clock = ContinuousClock()
         let fs = LocalFileSystem()
         var items: [RemoteItem] = []
         let elapsed = try await clock.measure { items = try await fs.list(dir) }
         #expect(items.count == 10_000)
-        let prepared = FileListing.prepare(items, sort: FileSort(column: .name), filter: "", showHidden: false)
+        var prepared: [RemoteItem] = []
+        let sorting = clock.measure {
+            prepared = FileListing.prepare(items, sort: FileSort(column: .name), filter: "", showHidden: false)
+        }
+        #expect(sorting < .seconds(1), "sorting took \(sorting)")
         #expect(prepared.first?.name == "file-0.txt")
         #expect(prepared[1].name == "file-1.txt")
         #expect(prepared[2].name == "file-2.txt")   // natural sort, not file-10

@@ -3,6 +3,8 @@ import Testing
 import VaultModels
 import VaultSecurity
 @testable import VaultSFTP
+import VaultLocal
+import VaultTransfers
 
 /// Runs only with VAULT_IT=1 against IntegrationTests/docker-compose.yml (`make it`).
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["VAULT_IT"] == "1"), .serialized)
@@ -83,5 +85,48 @@ struct SFTPIntegrationTests {
         try await fs.delete(dir, recursive: true)
         await #expect(throws: (any Error).self) { try await fs.list(dir) }
         await session.close()
+    }
+
+    /// Whole folders through the transfer queue against a real server, both directions,
+    /// and a second upload that hits conflicts ("replace" for all).
+    @Test func transferQueueRoundTrip() async throws {
+        let session = makeSession()
+        try await session.connect()
+        defer { Task { await session.close() } }
+        let remoteFS = SFTPFileSystem(session: session)
+        let home = try await session.homeDirectory()
+
+        let root = FileManager.default.temporaryDirectory.appending(path: "it-tq-\(UUID().uuidString)")
+        let site = root.appending(path: "site")
+        try FileManager.default.createDirectory(at: site.appending(path: "assets"), withIntermediateDirectories: true)
+        let big = Data((0..<(2 * 1024 * 1024)).map { UInt8(truncatingIfNeeded: $0 &* 13) })
+        try big.write(to: site.appending(path: "assets/big.bin"))
+        try Data("<h1>hi</h1>".utf8).write(to: site.appending(path: "index.html"))
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let local = LocalFileSystem()
+        let mac = TransferEndpoint(fileSystem: local, isLocal: true, label: "Mac")
+        let server = TransferEndpoint(fileSystem: remoteFS, isLocal: false, label: "it")
+        let manager = TransferManager()
+        let item = try await local.stat(RemotePath(site.resolvingSymlinksInPath().path))
+        let target = home.appending("vault-tq-\(UUID().uuidString.prefix(8))")
+
+        let up = await manager.enqueue([TransferRequest(item: item, destination: target)], from: mac, to: server,
+                                       owner: UUID(), resolver: { _ in ConflictResolution(action: .skip) })
+        #expect(await manager.waitUntilFinished(up[0]) == .completed)
+        #expect(try await remoteFS.stat(target.appending("assets").appending("big.bin")).size == Int64(big.count))
+
+        let again = await manager.enqueue([TransferRequest(item: item, destination: target)], from: mac, to: server,
+                                          owner: UUID(), resolver: { _ in ConflictResolution(action: .replace, applyToAll: true) })
+        #expect(await manager.waitUntilFinished(again[0]) == .completed)
+
+        let back = root.appending(path: "back")
+        let remoteItem = try await remoteFS.stat(target)
+        let down = await manager.enqueue([TransferRequest(item: remoteItem, destination: RemotePath(back.path))], from: server, to: mac,
+                                         owner: UUID(), resolver: { _ in ConflictResolution(action: .skip) })
+        #expect(await manager.waitUntilFinished(down[0]) == .completed)
+        #expect(try Data(contentsOf: back.appending(path: "assets/big.bin")) == big)
+        #expect(try String(contentsOf: back.appending(path: "index.html"), encoding: .utf8) == "<h1>hi</h1>")
+        try await remoteFS.delete(target, recursive: true)
     }
 }

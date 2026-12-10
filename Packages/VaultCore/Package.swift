@@ -48,7 +48,7 @@ let package = Package(
         .testTarget(name: "VaultImportTests", dependencies: ["VaultImport"]),
         .testTarget(name: "VaultStoreTests", dependencies: ["VaultStore"]),
         .testTarget(name: "VaultCacheTests", dependencies: ["VaultCache"]),
-        .testTarget(name: "VaultSFTPTests", dependencies: ["VaultSFTP"]),
+        .testTarget(name: "VaultSFTPTests", dependencies: ["VaultSFTP", "VaultTransfers", "VaultLocal"]),
         .testTarget(name: "VaultLocalTests", dependencies: ["VaultLocal"]),
         .testTarget(name: "VaultTransfersTests", dependencies: ["VaultTransfers", "VaultLocal"]),
         .testTarget(name: "VaultAgentTests", dependencies: ["VaultAgent", "VaultSecurity", "VaultModels"]),
