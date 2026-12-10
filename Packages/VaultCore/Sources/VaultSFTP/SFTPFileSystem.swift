@@ -106,8 +106,9 @@ public final class SFTPFileSystem: RemoteFileSystem {
     }
 
     public func chmod(_ path: RemotePath, mode: FilePermissions) async throws {
-        var attributes = SFTPFileAttributes()
-        attributes.permissions = mode.rawValue
+        var newAttributes = SFTPFileAttributes()
+        newAttributes.permissions = mode.rawValue
+        let attributes = newAttributes
         try await perform(path) { try await $0.setAttributes(at: path.string, to: attributes) }
     }
 
