@@ -139,9 +139,10 @@ struct TextEditingTests {
             (NSRange(location: 3, length: 0), "\nnew"),     // insert a line
             (NSRange(location: 0, length: 8), ""),          // delete across lines
             (NSRange(location: 2, length: 3), "a\nb\nc\n"), // replace with several lines
-            (NSRange(location: storage.length, length: 0), "\n"),
+            (NSRange(location: -1, length: 0), "\n"),           // -1: append at the end
         ]
-        for (range, replacement) in edits {
+        for (planned, replacement) in edits {
+            let range = planned.location < 0 ? NSRange(location: storage.length, length: 0) : planned
             storage.replaceCharacters(in: range, with: replacement)
             let edited = NSRange(location: range.location, length: (replacement as NSString).length)
             index.update(editedRange: edited, delta: edited.length - range.length, in: storage)
