@@ -56,6 +56,8 @@ targets:
         product: VaultLocal
       - package: VaultCore
         product: VaultTransfers
+      - package: VaultCore
+        product: VaultAgent
 
 schemes:
   Vault:
