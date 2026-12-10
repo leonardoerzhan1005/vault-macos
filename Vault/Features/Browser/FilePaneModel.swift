@@ -3,10 +3,17 @@ import Observation
 import VaultCache
 import VaultModels
 
-/// State of one file pane (remote now, local in stage 3): path, history, listing, sorting, filter.
+enum PaneKind: Equatable {
+    case local
+    case remote
+}
+
+/// State and operations of one file pane (local or remote): path, history, listing,
+/// sorting, filter, and file operations.
 @MainActor
 @Observable
 final class FilePaneModel {
+    let kind: PaneKind
     let fileSystem: any RemoteFileSystem
     let cache: DirectoryCache
     let cacheID: UUID
@@ -19,8 +26,11 @@ final class FilePaneModel {
     private(set) var isStale = false
     private(set) var errorMessage: String?
     private(set) var history = BrowserHistory()
+    /// Number of file operations running (spinner in the status bar).
+    private(set) var busyOperations = 0
 
     var selection: Set<RemotePath> = []
+    var renamingPath: RemotePath?
     var sort = FileSort() { didSet { if sort != oldValue { recompute() } } }
     var filter = "" { didSet { if filter != oldValue { recompute() } } }
     var showHidden = false { didSet { if showHidden != oldValue { recompute() } } }
@@ -31,12 +41,15 @@ final class FilePaneModel {
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var recomputeGeneration = 0
 
-    init(fileSystem: any RemoteFileSystem, cache: DirectoryCache, cacheID: UUID, start: RemotePath) {
+    init(kind: PaneKind, fileSystem: any RemoteFileSystem, cache: DirectoryCache, cacheID: UUID, start: RemotePath) {
+        self.kind = kind
         self.fileSystem = fileSystem
         self.cache = cache
         self.cacheID = cacheID
         self.path = start
     }
+
+    var selectedItems: [RemoteItem] { visibleItems.filter { selection.contains($0.path) } }
 
     // MARK: Navigation
 
@@ -62,18 +75,104 @@ final class FilePaneModel {
         selection = [child]
     }
 
-    func refresh() { load(path) }
-
-    func open(_ item: RemoteItem) {
-        if item.isDirectoryLike { navigate(to: item.path) }
-        // Files: Quick Look / download arrive in later stages.
-    }
+    func refresh() { load(path, keepSelection: true) }
 
     func start() { load(path) }
 
+    // MARK: File operations
+
+    /// Creates "untitled folder" and starts inline renaming, like Finder.
+    func createFolder() async throws {
+        let name = UniqueName.fresh("untitled folder", existing: Set(allItems.map(\.name)))
+        let target = path.appending(name)
+        try await run { try await self.fileSystem.mkdir(target) }
+        await reloadNow()
+        selection = [target]
+        renamingPath = target
+    }
+
+    func createFile() async throws {
+        let name = UniqueName.fresh("untitled.txt", existing: Set(allItems.map(\.name)))
+        let target = path.appending(name)
+        let empty = FileManager.default.temporaryDirectory.appending(path: "vault-empty-\(UUID().uuidString)")
+        FileManager.default.createFile(atPath: empty.path, contents: nil)
+        defer { try? FileManager.default.removeItem(at: empty) }
+        try await run { try await self.fileSystem.upload(empty, to: target, offset: 0, progress: { _ in }) }
+        await reloadNow()
+        selection = [target]
+        renamingPath = target
+    }
+
+    func rename(_ item: RemoteItem, to newName: String) async throws {
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name != item.name else { return }
+        guard UniqueName.isValid(name) else { throw VaultError.remote("“\(name)” is not a valid name.") }
+        let target = item.path.parent.appending(name)
+        if allItems.contains(where: { $0.path == target }) { throw VaultError.alreadyExists(name) }
+        try await run { try await self.fileSystem.rename(item.path, to: target) }
+        await reloadNow()
+        selection = [target]
+    }
+
+    func delete(_ items: [RemoteItem]) async throws {
+        try await run {
+            for item in items {
+                try await self.fileSystem.delete(item.path, recursive: item.kind == .directory)
+            }
+        }
+        selection.subtract(items.map(\.path))
+        await reloadNow()
+    }
+
+    func chmod(_ items: [RemoteItem], mode: FilePermissions) async throws {
+        try await run {
+            for item in items { try await self.fileSystem.chmod(item.path, mode: mode) }
+        }
+        await reloadNow()
+    }
+
+    /// "name copy.ext" next to the original. Works for files and folders (recursively).
+    func duplicate(_ items: [RemoteItem]) async throws {
+        var existing = Set(allItems.map(\.name))
+        var created: [RemotePath] = []
+        try await run {
+            for item in items {
+                let name = UniqueName.copy(of: item.name, existing: existing)
+                existing.insert(name)
+                let target = item.path.parent.appending(name)
+                try await FileCopier.copy(item, to: target, from: self.fileSystem, into: self.fileSystem)
+                created.append(target)
+            }
+        }
+        await reloadNow()
+        selection = Set(created)
+    }
+
+    private func run(_ body: @MainActor () async throws -> Void) async throws {
+        busyOperations += 1
+        defer { busyOperations -= 1 }
+        try await body()
+    }
+
     // MARK: Loading
 
-    private func load(_ target: RemotePath) {
+    /// Fetches the current folder from the server, bypassing the cache, and waits for it.
+    func reloadNow() async {
+        let key = CacheKey(connectionID: cacheID, path: path)
+        await cache.invalidate(key)
+        loadTask?.cancel()
+        do {
+            let items = try await fileSystem.list(path)
+            await cache.store(items, for: key)
+            apply(items, stale: false)
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoading = false
+    }
+
+    private func load(_ target: RemotePath, keepSelection: Bool = false) {
         loadTask?.cancel()
         let pathChanged = target != path
         path = target
@@ -82,7 +181,7 @@ final class FilePaneModel {
         if pathChanged {
             allItems = []
             visibleItems = []
-            selection = []
+            if !keepSelection { selection = [] }
         }
         let key = CacheKey(connectionID: cacheID, path: target)
         let fs = fileSystem
@@ -92,10 +191,8 @@ final class FilePaneModel {
                 for try await update in stream {
                     guard let self, !Task.isCancelled else { return }
                     switch update {
-                    case .cached(let items, _):
-                        self.apply(items, stale: true)
-                    case .fresh(let items):
-                        self.apply(items, stale: false)
+                    case .cached(let items, _): self.apply(items, stale: true)
+                    case .fresh(let items): self.apply(items, stale: false)
                     }
                 }
                 guard let self, !Task.isCancelled else { return }
@@ -112,10 +209,12 @@ final class FilePaneModel {
     private func apply(_ items: [RemoteItem], stale: Bool) {
         allItems = items
         isStale = stale
+        let present = Set(items.map(\.path))
+        selection = selection.filter { present.contains($0) }
         recompute()
     }
 
-    /// Sort/filter in the background; only the latest result is applied.
+    /// Sort/filter in the background for big folders; only the latest result is applied.
     private func recompute() {
         recomputeGeneration += 1
         let generation = recomputeGeneration
@@ -131,5 +230,27 @@ final class FilePaneModel {
             guard let self, generation == self.recomputeGeneration else { return }
             self.visibleItems = prepared
         }
+    }
+}
+
+/// Copies files and folders between any two file systems (remote↔local, or within one)
+/// through a temporary file. Stage 4 replaces this with the TransferManager queue.
+enum FileCopier {
+    static func copy(
+        _ item: RemoteItem, to target: RemotePath,
+        from source: any RemoteFileSystem, into destination: any RemoteFileSystem
+    ) async throws {
+        if item.kind == .directory {
+            try await destination.mkdir(target)
+            for child in try await source.list(item.path) {
+                try Task.checkCancellation()
+                try await copy(child, to: target.appending(child.name), from: source, into: destination)
+            }
+            return
+        }
+        let temp = FileManager.default.temporaryDirectory.appending(path: "vault-copy-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        try await source.download(item.path, to: temp, offset: 0, progress: { _ in })
+        try await destination.upload(temp, to: target, offset: 0, progress: { _ in })
     }
 }

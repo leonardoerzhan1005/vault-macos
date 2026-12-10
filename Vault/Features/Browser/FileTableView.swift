@@ -8,8 +8,15 @@ struct FileTableView: NSViewRepresentable {
     var items: [RemoteItem]
     @Binding var selection: Set<RemotePath>
     @Binding var sort: FileSort
+    /// Path whose name should switch into inline editing (set by the model, cleared after).
+    var renamingPath: RemotePath?
+    var menuContext: FileMenuContext
     var onOpen: (RemoteItem) -> Void
     var onGoUp: () -> Void
+    var onAction: (FileAction, [RemoteItem]) -> Void
+    var onRename: (RemoteItem, String) -> Void
+    var onRenameEnded: () -> Void
+    var onFocus: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -48,6 +55,11 @@ struct FileTableView: NSViewRepresentable {
         table.doubleAction = #selector(Coordinator.doubleClicked(_:))
         table.onOpenSelection = { [weak coordinator = context.coordinator] in coordinator?.openSelection() }
         table.onGoUp = { [weak coordinator = context.coordinator] in coordinator?.parent.onGoUp() }
+        table.onKeyAction = { [weak coordinator = context.coordinator] action in coordinator?.perform(action) }
+        table.onFocus = { [weak coordinator = context.coordinator] in coordinator?.parent.onFocus() }
+        let menu = NSMenu()
+        menu.delegate = context.coordinator
+        table.menu = menu
         context.coordinator.tableView = table
 
         let scroll = NSScrollView()
@@ -73,13 +85,18 @@ struct FileTableView: NSViewRepresentable {
             coordinator.restoreSelection()
             coordinator.isApplyingUpdate = false
         }
+        if let renamingPath, coordinator.editingPath != renamingPath {
+            Task { @MainActor in coordinator.beginRename(renamingPath) }
+        }
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSTextFieldDelegate {
         var parent: FileTableView
         weak var tableView: NSTableView?
         var isApplyingUpdate = false
+        private(set) var editingPath: RemotePath?
+        private var menuItems: [RemoteItem] = []
 
         private static let sizeFormatter: ByteCountFormatter = {
             let f = ByteCountFormatter()
@@ -189,6 +206,113 @@ struct FileTableView: NSViewRepresentable {
             parent.onOpen(parent.items[row])
         }
 
+        // MARK: Actions
+
+        func selectedItems() -> [RemoteItem] {
+            guard let tableView else { return [] }
+            return tableView.selectedRowIndexes.compactMap { $0 < parent.items.count ? parent.items[$0] : nil }
+        }
+
+        func perform(_ action: FileAction) {
+            parent.onAction(action, selectedItems())
+        }
+
+        // MARK: Context menu
+
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            menu.removeAllItems()
+            guard let tableView else { return }
+            let clicked = tableView.clickedRow
+            if clicked >= 0, clicked < parent.items.count, !tableView.selectedRowIndexes.contains(clicked) {
+                tableView.selectRowIndexes(IndexSet(integer: clicked), byExtendingSelection: false)
+            }
+            menuItems = clicked >= 0 ? selectedItems() : []
+            let context = parent.menuContext
+            func add(_ title: String, _ action: FileAction, key: String = "", modifiers: NSEvent.ModifierFlags = [], enabled: Bool = true) {
+                let item = NSMenuItem(title: title, action: #selector(menuAction(_:)), keyEquivalent: key)
+                item.keyEquivalentModifierMask = modifiers
+                item.target = self
+                item.representedObject = action
+                item.isEnabled = enabled
+                menu.addItem(item)
+            }
+            menu.autoenablesItems = false
+            if !menuItems.isEmpty {
+                let single = menuItems.count == 1
+                add("Open", .open, enabled: single)
+                add(context.transferTitle, .transferToOtherPane, enabled: context.canTransfer)
+                menu.addItem(.separator())
+                add("Rename", .rename, enabled: single)
+                add("Duplicate", .duplicate)
+                add("Permissions…", .permissions)
+                menu.addItem(.separator())
+                add("Copy Path", .copyPath)
+                if context.isRemote { add("Copy URL", .copyURL) }
+                menu.addItem(.separator())
+                add(context.isRemote ? "Delete…" : "Move to Trash", .delete, key: "\u{8}", modifiers: .command)
+                menu.addItem(.separator())
+            }
+            add("New Folder", .newFolder, key: "n", modifiers: [.command, .shift])
+            add("New File", .newFile)
+            add("Refresh", .refresh, key: "r", modifiers: .command)
+            if context.isRemote {
+                menu.addItem(.separator())
+                add("Open in Terminal", .openInTerminal, enabled: false)
+            }
+        }
+
+        @objc private func menuAction(_ sender: NSMenuItem) {
+            guard let action = sender.representedObject as? FileAction else { return }
+            parent.onAction(action, menuItems)
+        }
+
+        // MARK: Inline rename
+
+        func beginRename(_ path: RemotePath) {
+            guard editingPath != path else { return }
+            guard let tableView, let row = parent.items.firstIndex(where: { $0.path == path }),
+                  let column = tableView.tableColumns.firstIndex(where: { $0.identifier.rawValue == FileColumn.name.rawValue }) else {
+                parent.onRenameEnded()
+                return
+            }
+            tableView.scrollRowToVisible(row)
+            guard let cell = tableView.view(atColumn: column, row: row, makeIfNecessary: true) as? NSTableCellView,
+                  let field = cell.textField else {
+                parent.onRenameEnded()
+                return
+            }
+            editingPath = path
+            tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            field.isEditable = true
+            field.isBordered = true
+            field.drawsBackground = true
+            field.delegate = self
+            tableView.window?.makeFirstResponder(field)
+            // Select the name without its extension, like Finder.
+            let name = parent.items[row].name
+            let stem = (name as NSString).deletingPathExtension
+            let length = parent.items[row].isDirectoryLike || stem.isEmpty ? name.utf16.count : stem.utf16.count
+            field.currentEditor()?.selectedRange = NSRange(location: 0, length: length)
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField, let path = editingPath else { return }
+            field.isEditable = false
+            field.isBordered = false
+            field.drawsBackground = false
+            field.delegate = nil
+            editingPath = nil
+            let movement = (notification.userInfo?["NSTextMovement"] as? Int).flatMap(NSTextMovement.init(rawValue:))
+            let item = parent.items.first { $0.path == path }
+            if movement == .cancel || item == nil {
+                field.stringValue = item?.name ?? field.stringValue
+            } else if let item, field.stringValue != item.name {
+                parent.onRename(item, field.stringValue)
+            }
+            parent.onRenameEnded()
+            tableView?.window?.makeFirstResponder(tableView)
+        }
+
         func openSelection() {
             guard let tableView, tableView.selectedRowIndexes.count == 1,
                   let row = tableView.selectedRowIndexes.first, row < parent.items.count else { return }
@@ -197,19 +321,36 @@ struct FileTableView: NSViewRepresentable {
     }
 }
 
-/// Finder-style keys: ⌘↓ opens, ⌘↑ goes to the enclosing folder.
+/// What the context menu needs to know about the pane it belongs to.
+struct FileMenuContext: Equatable {
+    var isRemote: Bool
+    var canTransfer: Bool
+    /// "Download to Downloads" / "Upload to /var/www".
+    var transferTitle: String
+}
+
+/// Finder-style keys: ⌘↓ open, ⌘↑ enclosing folder, Return rename, ⌘⌫ delete.
 final class KeyboardTableView: NSTableView {
     var onOpenSelection: (@MainActor () -> Void)?
     var onGoUp: (@MainActor () -> Void)?
+    var onKeyAction: (@MainActor (FileAction) -> Void)?
+    var onFocus: (@MainActor () -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { onFocus?() }
+        return accepted
+    }
 
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags.contains(.command) {
-            switch event.keyCode {
-            case 125: onOpenSelection?(); return   // ↓
-            case 126: onGoUp?(); return            // ↑
-            default: break
-            }
+        switch (event.keyCode, flags.contains(.command)) {
+        case (125, true): onOpenSelection?(); return          // ⌘↓
+        case (126, true): onGoUp?(); return                   // ⌘↑
+        case (51, true): onKeyAction?(.delete); return        // ⌘⌫
+        case (36, false), (76, false):                        // Return / Enter
+            if selectedRowIndexes.count == 1 { onKeyAction?(.rename); return }
+        default: break
         }
         super.keyDown(with: event)
     }

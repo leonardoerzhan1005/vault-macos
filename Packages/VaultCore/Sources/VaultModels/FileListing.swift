@@ -1,10 +1,9 @@
 import Foundation
-import VaultModels
 
-enum FileColumn: String, CaseIterable, Sendable {
+public enum FileColumn: String, CaseIterable, Sendable {
     case name, size, modified, permissions, owner
 
-    var title: String {
+    public var title: String {
         switch self {
         case .name: "Name"
         case .size: "Size"
@@ -15,14 +14,19 @@ enum FileColumn: String, CaseIterable, Sendable {
     }
 }
 
-struct FileSort: Equatable, Sendable {
-    var column: FileColumn = .name
-    var ascending = true
+public struct FileSort: Equatable, Sendable {
+    public var column: FileColumn
+    public var ascending: Bool
+
+    public init(column: FileColumn = .name, ascending: Bool = true) {
+        self.column = column
+        self.ascending = ascending
+    }
 }
 
 /// Sorting and filtering run off the main thread; 10 000 items sort in a few ms.
-enum FileListing {
-    static func prepare(_ items: [RemoteItem], sort: FileSort, filter: String, showHidden: Bool) -> [RemoteItem] {
+public enum FileListing {
+    public static func prepare(_ items: [RemoteItem], sort: FileSort, filter: String, showHidden: Bool) -> [RemoteItem] {
         let query = filter.trimmingCharacters(in: .whitespaces)
         let visible = items.filter { item in
             (showHidden || !item.isHidden)

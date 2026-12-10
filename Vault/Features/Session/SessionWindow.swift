@@ -1,14 +1,13 @@
 import SwiftData
 import SwiftUI
+import VaultLocal
 import VaultModels
 import VaultSFTP
 import VaultStore
 
 /// Window content for one server. Shows the lock screen while the vault is locked.
 struct SessionWindow: View {
-    @Environment(AppEnvironment.self) private var env
     @Environment(LockController.self) private var lock
-    @Environment(\.modelContext) private var context
     @Query private var connections: [Connection]
     let connectionID: UUID?
 
@@ -31,7 +30,7 @@ struct SessionWindow: View {
                                        description: Text("It may have been deleted."))
             }
         }
-        .frame(minWidth: 640, minHeight: 360)
+        .frame(minWidth: 720, minHeight: 380)
     }
 }
 
@@ -39,6 +38,8 @@ struct SessionView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.modelContext) private var context
     @State private var model: SessionModel
+    @SceneStorage("paneLayout") private var storedLayout = PaneLayout.dual.rawValue
+    @State private var isChoosingFolder = false
 
     init(target: SessionTarget) {
         _model = State(initialValue: SessionModel(target: target))
@@ -46,37 +47,74 @@ struct SessionView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.target.isProduction || model.target.color != .none {
-                Rectangle()
-                    .fill(model.target.isProduction ? Color.red : (model.target.color.color ?? .clear))
-                    .frame(height: model.target.isProduction ? 5 : 3)
-                    .overlay(alignment: .center) {
-                        if model.target.isProduction {
-                            Text("PRODUCTION").font(.system(size: 8, weight: .heavy)).foregroundStyle(.white)
-                        }
-                    }
-                    .accessibilityLabel(model.target.isProduction ? "Production server" : "Server color")
-            }
+            productionStripe
             content
         }
+        .toolbar { toolbar }
         .sheet(item: Binding(get: { model.hostKeyChallenge }, set: { if $0 == nil { model.answerHostKey(false) } })) { challenge in
             HostKeySheet(challenge: challenge) { model.answerHostKey($0) }
         }
+        .sheet(item: $model.permissionsRequest) { request in
+            PermissionsSheet(items: request.items) { model.applyPermissions(request, mode: $0) }
+        }
+        .confirmationDialog(
+            model.confirmation?.title ?? "",
+            isPresented: Binding(get: { model.confirmation != nil }, set: { if !$0 { model.confirmation = nil } }),
+            titleVisibility: .visible,
+            presenting: model.confirmation
+        ) { pending in
+            Button(pending.confirmTitle, role: pending.isDestructive ? .destructive : nil) {
+                Task { await pending.action() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text(pending.message)
+        }
+        .fileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result {
+                FolderAccess.shared.grant(url)
+                model.localPane.navigate(to: RemotePath(url.path))
+            }
+        }
+        .vaultErrorAlert(env)
         .task {
+            model.layout = PaneLayout(rawValue: storedLayout) ?? .dual
             model.onVisit = { path in recordVisit(path) }
             await model.start(env: env)
             markConnected()
         }
+        .onChange(of: model.layout) { _, layout in storedLayout = layout.rawValue }
         .onDisappear {
             let model = model
             Task { await model.close() }
         }
     }
 
+    // MARK: Parts
+
+    @ViewBuilder
+    private var productionStripe: some View {
+        if model.target.isProduction || model.target.color != .none {
+            Rectangle()
+                .fill(model.target.isProduction ? Color.red : (model.target.color.color ?? .clear))
+                .frame(height: model.target.isProduction ? 5 : 3)
+                .accessibilityLabel(model.target.isProduction ? "Production server" : "Server color")
+        }
+    }
+
     @ViewBuilder
     private var content: some View {
-        if let pane = model.pane {
-            RemotePaneView(pane: pane, state: model.state)
+        if let remote = model.remotePane {
+            if model.layout == .dual {
+                HSplitView {
+                    pane(model.localPane, title: "This Mac")
+                        .frame(minWidth: 280)
+                    pane(remote, title: model.target.name)
+                        .frame(minWidth: 280)
+                }
+            } else {
+                pane(remote, title: model.target.name)
+            }
         } else if let error = model.connectError {
             ContentUnavailableView {
                 Label("Could not connect", systemImage: "exclamationmark.triangle")
@@ -95,8 +133,75 @@ struct SessionView: View {
         }
     }
 
+    private func pane(_ pane: FilePaneModel, title: String) -> some View {
+        PaneView(
+            pane: pane,
+            title: title,
+            isActive: model.layout == .dual && model.activeKind == pane.kind,
+            menuContext: FileMenuContext(
+                isRemote: pane.kind == .remote,
+                canTransfer: model.otherPane(than: pane) != nil,
+                transferTitle: model.transferTitle(for: pane)),
+            state: pane.kind == .remote ? model.state : nil,
+            onAction: { action, items in model.perform(action, items: items, in: pane) },
+            onFocus: { model.activeKind = pane.kind },
+            onChooseFolder: pane.kind == .local ? { isChoosingFolder = true } : nil)
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        let active = model.activePane
+        ToolbarItemGroup(placement: .navigation) {
+            Button { active?.goBack() } label: { Label("Back", systemImage: "chevron.left") }
+                .disabled(active?.history.canGoBack != true)
+                .keyboardShortcut("[", modifiers: .command)
+                .help("Back (⌘[)")
+            Button { active?.goForward() } label: { Label("Forward", systemImage: "chevron.right") }
+                .disabled(active?.history.canGoForward != true)
+                .keyboardShortcut("]", modifiers: .command)
+                .help("Forward (⌘])")
+            Button { active?.goUp() } label: { Label("Enclosing Folder", systemImage: "arrow.up") }
+                .disabled(active?.path.isRoot != false)
+                .keyboardShortcut(.upArrow, modifiers: .command)
+                .help("Enclosing Folder (⌘↑)")
+        }
+        ToolbarItemGroup {
+            Button {
+                if let active { model.perform(.newFolder, items: [], in: active) }
+            } label: { Label("New Folder", systemImage: "folder.badge.plus") }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .help("New Folder (⇧⌘N)")
+                .disabled(active == nil)
+            Button {
+                if let active { model.perform(.transferToOtherPane, items: active.selectedItems, in: active) }
+            } label: {
+                Label(model.activeKind == .local ? "Upload" : "Download",
+                      systemImage: model.activeKind == .local ? "arrow.up.doc" : "arrow.down.doc")
+            }
+                .help("Copy the selection to the other pane")
+                .disabled(active == nil || active?.selection.isEmpty != false || model.layout == .single)
+            Toggle(isOn: Binding(
+                get: { active?.showHidden ?? false },
+                set: { active?.showHidden = $0 })
+            ) { Label("Hidden Files", systemImage: "eye") }
+                .keyboardShortcut(".", modifiers: [.command, .shift])
+                .help("Show hidden files (⇧⌘.)")
+            Button { active?.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                .keyboardShortcut("r", modifiers: .command)
+                .help("Refresh (⌘R)")
+            Picker("Layout", selection: $model.layout) {
+                Label("Two Panes", systemImage: "rectangle.split.2x1").tag(PaneLayout.dual)
+                Label("One Pane", systemImage: "rectangle").tag(PaneLayout.single)
+            }
+            .pickerStyle(.segmented)
+            .help("Show the local folder next to the server")
+        }
+    }
+
+    // MARK: Persistence
+
     private func markConnected() {
-        guard model.pane != nil else { return }
+        guard model.remotePane != nil else { return }
         let id = model.target.connectionID
         let descriptor = FetchDescriptor<Connection>(predicate: #Predicate { $0.id == id })
         if let connection = try? context.fetch(descriptor).first {
