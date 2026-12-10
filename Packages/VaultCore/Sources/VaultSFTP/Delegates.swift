@@ -19,7 +19,7 @@ final class CredentialAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unc
         self.needs = .password
     }
 
-    init(username: String, key: NIOSSHPrivateKey) {
+    convenience init(username: String, key: NIOSSHPrivateKey) {
         self.init(username: username, keys: [key])
     }
 
