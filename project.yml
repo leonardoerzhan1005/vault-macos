@@ -58,6 +58,8 @@ targets:
         product: VaultTransfers
       - package: VaultCore
         product: VaultAgent
+      - package: VaultCore
+        product: VaultSyntax
 
 schemes:
   Vault:

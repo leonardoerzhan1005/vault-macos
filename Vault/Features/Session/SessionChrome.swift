@@ -19,27 +19,22 @@ struct SessionShelf: View {
                 openWindow(id: "main")
             }
             .help("Show all sites")
-            ShelfTile(title: model.target.name, isSelected: true) {
+            ShelfTile(title: "Files", isSelected: model.selectedDocumentID == nil) {
                 VStack(spacing: 2) {
                     Image(systemName: "server.rack").font(.system(size: 16))
                     Text("SFTP").font(.system(size: 7, weight: .bold))
                 }
                 .foregroundStyle(model.target.color.color ?? Color(white: 0.4))
             } action: {
-                model.sidebarTab = .info
+                model.showFiles()
             }
-            ForEach(model.editor.sessions) { session in
-                ShelfTile(title: session.name, isSelected: false) {
-                    VStack(spacing: 2) {
-                        Image(systemName: "doc.text").font(.system(size: 16))
-                        Text((session.name as NSString).pathExtension.uppercased())
-                            .font(.system(size: 7, weight: .bold))
-                    }
-                    .foregroundStyle(Color(white: 0.35))
-                } action: {
-                    NSWorkspace.shared.open(session.localURL)
+            .help("Files on \(model.target.name)")
+            ForEach(model.documents) { document in
+                DocumentTile(document: document, isSelected: model.selectedDocumentID == document.id) {
+                    model.selectedDocumentID = document.id
+                } onClose: {
+                    model.closeDocument(document)
                 }
-                .help("\(session.remotePath.string) — open in the editor")
             }
             Spacer()
         }
@@ -49,6 +44,63 @@ struct SessionShelf: View {
         .frame(height: 76)
         .background(Classic.shelfGradient)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.black.opacity(0.6)).frame(height: 1) }
+    }
+}
+
+/// An open document on the shelf: a page with the language badge, a dot when edited,
+/// and a close button on hover.
+struct DocumentTile: View {
+    let document: EditorDocument
+    let isSelected: Bool
+    let action: () -> Void
+    let onClose: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        ShelfTile(title: document.name, isSelected: isSelected) {
+            VStack(spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(0..<4, id: \.self) { index in
+                        Capsule().fill(Color(white: 0.75)).frame(width: CGFloat([26, 20, 30, 16][index]), height: 2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 6)
+                Text(document.language.badge)
+                    .font(.system(size: 7, weight: .heavy))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 3)
+                    .background(RoundedRectangle(cornerRadius: 2).fill(Classic.blueGradient))
+            }
+        } action: {
+            action()
+        }
+        .overlay(alignment: .topTrailing) {
+            if document.isDirty {
+                Circle().fill(Color.orange).frame(width: 7, height: 7)
+                    .overlay(Circle().stroke(.white, lineWidth: 1))
+                    .offset(x: 2, y: -2)
+                    .help("Edited")
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if isHovering {
+                Button(action: onClose) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white, Color.black.opacity(0.7))
+                }
+                .buttonStyle(.plain)
+                .offset(x: -4, y: -4)
+                .help("Close \(document.name)")
+            }
+        }
+        .onHover { isHovering = $0 }
+        .contextMenu {
+            Button("Close") { onClose() }
+        }
+        .help(document.path.string)
+        .accessibilityLabel("\(document.name)\(document.isDirty ? ", edited" : "")")
     }
 }
 
@@ -146,7 +198,7 @@ struct SessionInfoView: View {
             }
             Section("Editing") {
                 if model.editor.sessions.isEmpty {
-                    Text("Files you open with Edit (⌘E) appear here and are uploaded every time you save.")
+                    Text("Files you open with Edit With… in another app appear here and are uploaded every time you save them there.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(model.editor.sessions) { session in

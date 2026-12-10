@@ -93,8 +93,14 @@ struct SessionView: View {
         VStack(spacing: 0) {
             productionStripe
             SessionShelf(model: model)
-            content
-            SessionBottomBar(model: model, center: env.transfers)
+            if let document = model.selectedDocument {
+                EditorView(document: document, model: model)
+            } else {
+                content
+            }
+            if model.selectedDocument == nil {
+                SessionBottomBar(model: model, center: env.transfers)
+            }
         }
         .toolbar { toolbar }
         .sheet(item: Binding(get: { model.hostKeyChallenge }, set: { if $0 == nil { model.answerHostKey(false) } })) { challenge in
@@ -136,7 +142,10 @@ struct SessionView: View {
         .onChange(of: model.layout) { _, layout in storedLayout = layout.rawValue }
         .onDisappear {
             let model = model
-            Task { await model.close() }
+            Task {
+                await model.saveDocumentsBeforeClosing()
+                await model.close()
+            }
         }
     }
 
@@ -215,15 +224,15 @@ struct SessionView: View {
         let active = model.activePane
         ToolbarItemGroup(placement: .navigation) {
             Button { active?.goBack() } label: { Label("Back", systemImage: "chevron.left") }
-                .disabled(active?.history.canGoBack != true)
+                .disabled(active?.history.canGoBack != true || model.selectedDocument != nil)
                 .keyboardShortcut("[", modifiers: .command)
                 .help("Back (⌘[)")
             Button { active?.goForward() } label: { Label("Forward", systemImage: "chevron.right") }
-                .disabled(active?.history.canGoForward != true)
+                .disabled(active?.history.canGoForward != true || model.selectedDocument != nil)
                 .keyboardShortcut("]", modifiers: .command)
                 .help("Forward (⌘])")
             Button { active?.goUp() } label: { Label("Enclosing Folder", systemImage: "arrow.up") }
-                .disabled(active?.path.isRoot != false)
+                .disabled(active?.path.isRoot != false || model.selectedDocument != nil)
                 .keyboardShortcut(.upArrow, modifiers: .command)
                 .help("Enclosing Folder (⌘↑)")
         }

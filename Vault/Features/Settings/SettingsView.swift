@@ -11,6 +11,8 @@ struct SettingsView: View {
                 .tabItem { Label("Security", systemImage: "lock") }
             TransferSettingsView()
                 .tabItem { Label("Transfers", systemImage: "arrow.up.arrow.down") }
+            EditorSettingsView()
+                .tabItem { Label("Editor", systemImage: "chevron.left.forwardslash.chevron.right") }
             AgentSettingsView()
                 .tabItem { Label("SSH Agent", systemImage: "key.horizontal") }
             KnownHostsSettingsView()
@@ -98,7 +100,7 @@ struct GeneralSettingsView: View {
                     Text(app.title).tag(app.rawValue).disabled(app.url == nil)
                 }
             }
-            LabeledContent("Editor for “Edit”") {
+            LabeledContent("App for “Edit With…”") {
                 HStack {
                     Text(editorPath.isEmpty ? "Default app for the file type" : FileManager.default.displayName(atPath: editorPath))
                         .foregroundStyle(.secondary)

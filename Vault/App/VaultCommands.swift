@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct VaultCommands: Commands {
@@ -19,6 +20,31 @@ struct VaultCommands: Commands {
             }
             .keyboardShortcut("t")
             .disabled(lock.isLocked || session == nil)
+        }
+        CommandGroup(replacing: .saveItem) {
+            Button("Save") { session?.saveSelectedDocument() }
+                .keyboardShortcut("s")
+                .disabled(lock.isLocked || session?.selectedDocument?.isDirty != true)
+            Button("Close Document") {
+                if let session, let document = session.selectedDocument { session.closeDocument(document) }
+            }
+            .keyboardShortcut("w", modifiers: [.command, .option])
+            .disabled(session?.selectedDocument == nil)
+        }
+        CommandMenu("Text") {
+            Button("Toggle Comment") { NSApp.sendAction(#selector(CodeTextView.toggleComment(_:)), to: nil, from: nil) }
+                .keyboardShortcut("/")
+                .disabled(session?.selectedDocument == nil)
+            Button("Shift Right") { NSApp.sendAction(#selector(CodeTextView.shiftRight(_:)), to: nil, from: nil) }
+                .keyboardShortcut("]")
+                .disabled(session?.selectedDocument == nil)
+            Button("Shift Left") { NSApp.sendAction(#selector(CodeTextView.shiftLeft(_:)), to: nil, from: nil) }
+                .keyboardShortcut("[")
+                .disabled(session?.selectedDocument == nil)
+            Divider()
+            Button("Show Files") { session?.showFiles() }
+                .keyboardShortcut("0", modifiers: [.command, .option])
+                .disabled(session?.selectedDocument == nil)
         }
         CommandGroup(after: .sidebar) {
             Button("Go to…") {

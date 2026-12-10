@@ -4,6 +4,8 @@ import SwiftUI
 @main
 struct VaultApp: App {
     @State private var env = AppEnvironment.live()
+    /// Warns about unsaved editor documents on quit.
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
         WindowGroup("Vault", id: "main") {
@@ -13,7 +15,10 @@ struct VaultApp: App {
                 .frame(minWidth: 760, minHeight: 460)
         }
         .modelContainer(env.modelContainer)
-        .commands { VaultCommands(env: env, lock: env.lock) }
+        .commands {
+            VaultCommands(env: env, lock: env.lock)
+            TextEditingCommands()
+        }
 
         WindowGroup("Session", id: "session", for: SessionRequest.self) { $request in
             SessionWindow(request: request)

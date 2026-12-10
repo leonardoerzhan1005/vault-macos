@@ -21,7 +21,12 @@ public enum SyntaxHighlighter {
     /// Tokens in document order. A token may be followed by narrower tokens inside it
     /// (e.g. a tag and its attributes); apply them in order and the later one wins.
     public static func tokens(in text: String, language: SyntaxLanguage) -> [SyntaxToken] {
-        tokens(in: text as NSString, range: NSRange(location: 0, length: (text as NSString).length), language: language)
+        // A UTF-16 backed copy: the regex engine reads it directly instead of converting
+        // a native Swift string on every call.
+        let units = Array(text.utf16)
+        guard !units.isEmpty else { return [] }
+        let storage = units.withUnsafeBufferPointer { NSString(characters: $0.baseAddress!, length: $0.count) }
+        return tokens(in: storage, range: NSRange(location: 0, length: storage.length), language: language)
     }
 
     public static func tokens(in text: NSString, range: NSRange, language: SyntaxLanguage) -> [SyntaxToken] {
@@ -97,7 +102,12 @@ final class Grammar: @unchecked Sendable {  // immutable after init; NSRegularEx
                 case .kind(let kind):
                     tokens.append(SyntaxToken(range: part, kind: kind))
                 case .grammar(let make):
-                    if depth < 4 { make().tokenize(text, range: part, into: &tokens, depth: depth + 1) }
+                    guard depth < 4 else { continue }
+                    // Work on a copy of just this block, so embedded code costs its own size.
+                    let block = text.substring(with: part) as NSString
+                    var inner: [SyntaxToken] = []
+                    make().tokenize(block, range: NSRange(location: 0, length: block.length), into: &inner, depth: depth + 1)
+                    tokens += inner.map { SyntaxToken(range: NSRange(location: $0.range.location + part.location, length: $0.range.length), kind: $0.kind) }
                 }
             }
         }

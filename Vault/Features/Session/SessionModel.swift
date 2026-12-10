@@ -100,6 +100,10 @@ final class SessionModel {
     /// Conflict shown in the sheet; more may be waiting in `conflictQueue`.
     private(set) var pendingConflict: TransferConflict?
     var sidebarTab: SidebarTab = .local
+    /// Files open in the built-in editor (tiles on the shelf).
+    private(set) var documents: [EditorDocument] = []
+    /// The document shown instead of the file panes; nil shows the files.
+    var selectedDocumentID: UUID?
     /// Owner id of this window's transfers.
     let windowID = UUID()
 
@@ -126,6 +130,11 @@ final class SessionModel {
         editor.confirm = { [weak self] title, message, button, action in
             self?.confirm(title, message, button, destructive: false, action)
         }
+    }
+
+    var selectedDocument: EditorDocument? {
+        guard let selectedDocumentID else { return nil }
+        return documents.first { $0.id == selectedDocumentID }
     }
 
     var activePane: FilePaneModel? {
@@ -291,7 +300,10 @@ final class SessionModel {
             }
         case .quickLookFollow:
             QuickLookController.shared.show(items, pane: pane, connection: target.connectionID) { _ in }
-        case .edit, .editWith:
+        case .edit:
+            guard let item = items.first, !item.isDirectoryLike else { return }
+            openInEditor(item, in: pane)
+        case .editWith:
             guard let item = items.first, !item.isDirectoryLike else { return }
             if pane.kind == .local {
                 let app = action == .editWith ? editor.chooseEditor() : editor.preferredEditor
@@ -472,6 +484,12 @@ final class SessionModel {
     }
 
     private func openFile(_ item: RemoteItem, in pane: FilePaneModel) {
+        // Text and code open in the editor, so edits go back to the server on save
+        // (not into a throwaway preview copy).
+        if EditorDocument.prefersEditor(item) {
+            openInEditor(item, in: pane)
+            return
+        }
         if pane.kind == .local {
             NSWorkspace.shared.open(URL(fileURLWithPath: item.path.string))
             return
@@ -481,6 +499,144 @@ final class SessionModel {
             let local = try await PreviewCache.localCopy(of: item, from: pane.fileSystem, connection: connection)
             NSWorkspace.shared.open(local)
         }
+    }
+
+    // MARK: Editor
+
+    func openInEditor(_ item: RemoteItem, in pane: FilePaneModel) {
+        let isLocal = pane.kind == .local
+        if let open = documents.first(where: { $0.path == item.path && $0.isLocal == isLocal }) {
+            selectedDocumentID = open.id
+            return
+        }
+        guard item.size <= EditorDocument.maxSize else {
+            env?.present(VaultError.remote("“\(item.name)” is larger than 8 MB. Use Edit With… to open it in another app."),
+                         title: "Cannot open in the editor")
+            return
+        }
+        let document = EditorDocument(path: item.path, isLocal: isLocal, fileSystem: pane.fileSystem)
+        EditorRegistry.shared.register(document)
+        documents.append(document)
+        selectedDocumentID = document.id
+        Task { await document.load() }
+    }
+
+    func showFiles() {
+        selectedDocumentID = nil
+    }
+
+    /// Path-bar click in the editor: back to the files, in that folder.
+    func showFiles(at folder: RemotePath, local: Bool) {
+        selectedDocumentID = nil
+        if local {
+            layout = .dual
+            sidebarTab = .local
+            localPane.navigate(to: folder)
+        } else {
+            remotePane?.navigate(to: folder)
+        }
+    }
+
+    func saveSelectedDocument() {
+        if let selectedDocument { saveDocument(selectedDocument) }
+    }
+
+    func saveDocument(_ document: EditorDocument) {
+        guard document.state == .ready else { return }
+        Task {
+            if await document.changedOnServer() {
+                let place = document.isLocal ? "on this Mac" : "on \(target.name)"
+                confirm("“\(document.name)” changed \(place)",
+                        "Someone changed it after you opened it here. Saving replaces their version with yours.",
+                        "Save Anyway", destructive: true) {
+                    await self.write(document)
+                }
+                return
+            }
+            await write(document)
+        }
+    }
+
+    private func write(_ document: EditorDocument) async {
+        if !document.isLocal && target.isProduction && !document.productionConfirmed {
+            confirm("Save to a production server?",
+                    "“\(document.name)” will be uploaded to \(target.name). Vault asks once per open document.",
+                    "Save", destructive: false) {
+                document.productionConfirmed = true
+                await self.write(document)
+            }
+            return
+        }
+        await runAsync("Could not save “\(document.name)”") { try await document.write() }
+        let pane = document.isLocal ? localPane : remotePane
+        if let pane, pane.path == document.path.parent { await pane.reloadNow() }
+    }
+
+    func closeDocument(_ document: EditorDocument) {
+        if document.isDirty {
+            let alert = NSAlert()
+            alert.messageText = "Do you want to save the changes you made to “\(document.name)”?"
+            alert.informativeText = "Your changes will be lost if you don’t save them."
+            alert.addButton(withTitle: "Save")
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Don’t Save")
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                Task {
+                    await write(document)
+                    if !document.isDirty { removeDocument(document) }
+                }
+                return
+            case .alertThirdButtonReturn:
+                break
+            default:
+                return
+            }
+        }
+        removeDocument(document)
+    }
+
+    private func removeDocument(_ document: EditorDocument) {
+        guard let index = documents.firstIndex(where: { $0 === document }) else { return }
+        documents.remove(at: index)
+        document.editorCoordinator = nil
+        if selectedDocumentID == document.id {
+            selectedDocumentID = documents.isEmpty ? nil : documents[min(index, documents.count - 1)].id
+        }
+    }
+
+    /// The window is closing: offer to save documents with changes first.
+    func saveDocumentsBeforeClosing() async {
+        let unsaved = documents.filter(\.isDirty)
+        guard !unsaved.isEmpty else { return }
+        let alert = NSAlert()
+        alert.messageText = unsaved.count == 1
+            ? "Save the changes to “\(unsaved[0].name)” before closing?"
+            : "Save the changes to \(unsaved.count) documents before closing?"
+        alert.informativeText = "The window is closing. Unsaved changes will be lost."
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Don’t Save")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        for document in unsaved {
+            // The sheet can't be shown any more (the window is closing): ask with alerts.
+            if !document.isLocal && target.isProduction && !document.productionConfirmed {
+                guard Self.ask("Save “\(document.name)” to the production server \(target.name)?", "Save") else { continue }
+                document.productionConfirmed = true
+            }
+            if await document.changedOnServer() {
+                guard Self.ask("“\(document.name)” changed on the server after you opened it. Replace it with your version?",
+                               "Save Anyway") else { continue }
+            }
+            await runAsync("Could not save “\(document.name)”") { try await document.write() }
+        }
+    }
+
+    private static func ask(_ question: String, _ confirmTitle: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = question
+        alert.addButton(withTitle: confirmTitle)
+        alert.addButton(withTitle: "Don’t Save")
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     private func url(for item: RemoteItem) -> String {
