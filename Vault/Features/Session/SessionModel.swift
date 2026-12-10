@@ -323,7 +323,7 @@ final class SessionModel {
         let resolver: ConflictResolver = { [weak self] conflict in
             await self?.askConflict(conflict) ?? ConflictResolution(action: .skip)
         }
-        let work: @MainActor () async -> Void = { [weak self] in
+        let work: @MainActor () async -> Void = {
             let ids = await manager.enqueue(
                 requests, from: source, to: destination.endpoint, owner: owner, resolver: resolver)
             for id in ids {
