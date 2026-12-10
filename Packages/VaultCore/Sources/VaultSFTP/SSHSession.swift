@@ -146,27 +146,34 @@ public actor SSHSession {
         case .password(let password):
             return .custom(CredentialAuthDelegate(username: username, password: password))
         case .privateKey(let material):
-            switch material {
-            case .ed25519(let seed):
-                let key = try Curve25519.Signing.PrivateKey(rawRepresentation: seed)
-                return .custom(CredentialAuthDelegate(username: username, key: NIOSSHPrivateKey(ed25519Key: key)))
-            case .ecdsa(.p256, let scalar):
-                let key = try P256.Signing.PrivateKey(rawRepresentation: scalar)
-                return .custom(CredentialAuthDelegate(username: username, key: NIOSSHPrivateKey(p256Key: key)))
-            case .ecdsa(.p384, let scalar):
-                let key = try P384.Signing.PrivateKey(rawRepresentation: scalar)
-                return .custom(CredentialAuthDelegate(username: username, key: NIOSSHPrivateKey(p384Key: key)))
-            case .ecdsa(.p521, let scalar):
-                let key = try P521.Signing.PrivateKey(rawRepresentation: scalar)
-                return .custom(CredentialAuthDelegate(username: username, key: NIOSSHPrivateKey(p521Key: key)))
-            case .rsa(let parts):
+            if case .rsa(let parts) = material {
+                // Citadel's own RSA method negotiates the signature algorithm.
                 let key = try Insecure.RSA.PrivateKey(sshRsa: OpenSSHKeyWriter.unencryptedRSAFile(parts))
                 return .rsa(username: username, privateKey: key)
-            case .secureEnclaveP256(let handle):
-                let key = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: handle)
-                return .custom(CredentialAuthDelegate(
-                    username: username, key: NIOSSHPrivateKey(secureEnclaveP256Key: key)))
             }
+            return .custom(CredentialAuthDelegate(username: username, key: try nioKey(material)))
+        case .privateKeys(let materials):
+            guard !materials.isEmpty else {
+                throw VaultError.remote("The vault has no SSH keys. Import or create one in SSH Keys.")
+            }
+            return .custom(CredentialAuthDelegate(username: username, keys: try materials.map(nioKey)))
+        }
+    }
+
+    static func nioKey(_ material: SSHPrivateKeyMaterial) throws -> NIOSSHPrivateKey {
+        switch material {
+        case .ed25519(let seed):
+            return NIOSSHPrivateKey(ed25519Key: try Curve25519.Signing.PrivateKey(rawRepresentation: seed))
+        case .ecdsa(.p256, let scalar):
+            return NIOSSHPrivateKey(p256Key: try P256.Signing.PrivateKey(rawRepresentation: scalar))
+        case .ecdsa(.p384, let scalar):
+            return NIOSSHPrivateKey(p384Key: try P384.Signing.PrivateKey(rawRepresentation: scalar))
+        case .ecdsa(.p521, let scalar):
+            return NIOSSHPrivateKey(p521Key: try P521.Signing.PrivateKey(rawRepresentation: scalar))
+        case .rsa(let parts):
+            return NIOSSHPrivateKey(custom: try Insecure.RSA.PrivateKey(sshRsa: OpenSSHKeyWriter.unencryptedRSAFile(parts)))
+        case .secureEnclaveP256(let handle):
+            return NIOSSHPrivateKey(secureEnclaveP256Key: try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: handle))
         }
     }
 

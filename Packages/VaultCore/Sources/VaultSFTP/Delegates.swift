@@ -4,23 +4,28 @@ import NIOCore
 import VaultModels
 import VaultSecurity
 
-/// Offers exactly one credential (password or private key) once.
+/// Offers credentials one after another (a password, one key, or several keys) until the
+/// server accepts one or they run out.
 final class CredentialAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unchecked Sendable {
     private let username: String
-    private let offer: NIOSSHUserAuthenticationOffer.Offer
+    private let offers: [NIOSSHUserAuthenticationOffer.Offer]
     private let needs: NIOSSHAvailableUserAuthenticationMethods
     private let lock = NSLock()
-    private var offered = false
+    private var next = 0
 
     init(username: String, password: String) {
         self.username = username
-        self.offer = .password(.init(password: password))
+        self.offers = [.password(.init(password: password))]
         self.needs = .password
     }
 
     init(username: String, key: NIOSSHPrivateKey) {
+        self.init(username: username, keys: [key])
+    }
+
+    init(username: String, keys: [NIOSSHPrivateKey]) {
         self.username = username
-        self.offer = .privateKey(.init(privateKey: key))
+        self.offers = keys.map { .privateKey(.init(privateKey: $0)) }
         self.needs = .publicKey
     }
 
@@ -28,16 +33,16 @@ final class CredentialAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unc
         availableMethods: NIOSSHAvailableUserAuthenticationMethods,
         nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>
     ) {
-        let first = lock.withLock { () -> Bool in
-            defer { offered = true }
-            return !offered
+        let index = lock.withLock { () -> Int in
+            defer { next += 1 }
+            return next
         }
-        guard first, availableMethods.contains(needs) else {
+        guard index < offers.count, availableMethods.contains(needs) else {
             nextChallengePromise.succeed(nil)
             return
         }
         nextChallengePromise.succeed(
-            NIOSSHUserAuthenticationOffer(username: username, serviceName: "", offer: offer))
+            NIOSSHUserAuthenticationOffer(username: username, serviceName: "", offer: offers[index]))
     }
 }
 

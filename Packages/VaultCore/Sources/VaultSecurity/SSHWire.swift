@@ -55,6 +55,8 @@ struct SSHWriter {
 
     mutating func writeString(_ value: String) { writeString(Array(value.utf8)) }
 
+    mutating func writeByte(_ value: UInt8) { bytes.append(value) }
+
     /// mpint from an unsigned big-endian magnitude.
     mutating func writeMPInt(_ magnitude: [UInt8]) {
         var m = Array(magnitude.drop(while: { $0 == 0 }))

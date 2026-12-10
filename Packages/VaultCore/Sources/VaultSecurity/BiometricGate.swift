@@ -44,6 +44,16 @@ public final class BiometricGate: @unchecked Sendable {
         return wrapped
     }
 
+    /// Always prompts, and does not extend the reuse window. Used for ssh-agent signatures,
+    /// where any local program could otherwise ride on an earlier unlock.
+    public func authenticateFresh(reason: String) async throws -> AuthContext {
+        let newContext = LAContext()
+        newContext.localizedCancelTitle = "Deny"
+        let wrapped = AuthContext(newContext)
+        try await Self.evaluate(wrapped, reason: reason)
+        return wrapped
+    }
+
     /// Forget the authenticated context (auto-lock, sleep, screen lock).
     public func invalidate() {
         lock.withLock {

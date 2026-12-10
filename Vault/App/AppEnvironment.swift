@@ -49,6 +49,7 @@ final class AppEnvironment {
     let knownHosts: KnownHostsStore
     let directoryCache: DirectoryCache
     let transfers: TransferCenter
+    let agent: AgentService
 
     var activeSheet: AppSheet?
     var presentedError: PresentedError?
@@ -66,8 +67,11 @@ final class AppEnvironment {
         self.keychain = keychain
         self.gate = gate
         self.secrets = SecretStore(keychain: keychain, gate: gate)
-        self.keys = KeyStore(keychain: keychain, gate: gate)
-        self.lock = LockController(gate: gate)
+        let keys = KeyStore(keychain: keychain, gate: gate)
+        let lock = LockController(gate: gate)
+        self.keys = keys
+        self.lock = lock
+        self.agent = AgentService(keys: keys, container: modelContainer, lock: lock)
     }
 
     static func live() -> AppEnvironment {
@@ -82,6 +86,7 @@ final class AppEnvironment {
         let env = AppEnvironment(modelContainer: container, keychain: SystemKeychain(), gate: BiometricGate())
         env.lock.startMonitoring()
         PreviewCache.prune()
+        env.agent.startIfEnabled()
         return env
     }
 

@@ -312,10 +312,8 @@ struct FileTableView: NSViewRepresentable {
             add("New Folder", .newFolder, key: "n", modifiers: [.command, .shift])
             add("New File", .newFile)
             add("Refresh", .refresh, key: "r", modifiers: .command)
-            if context.isRemote {
-                menu.addItem(.separator())
-                add("Open in Terminal", .openInTerminal, enabled: false)
-            }
+            menu.addItem(.separator())
+            add(context.isRemote ? "Open SSH Terminal Here" : "Open in Terminal", .openInTerminal)
         }
 
         @objc private func menuAction(_ sender: NSMenuItem) {

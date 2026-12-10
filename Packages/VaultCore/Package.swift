@@ -14,6 +14,7 @@ let package = Package(
         .library(name: "VaultSFTP", targets: ["VaultSFTP"]),
         .library(name: "VaultLocal", targets: ["VaultLocal"]),
         .library(name: "VaultTransfers", targets: ["VaultTransfers"]),
+        .library(name: "VaultAgent", targets: ["VaultAgent"]),
     ],
     dependencies: [
         // Pinned exactly: SSH is security-critical, upgrades are deliberate.
@@ -31,6 +32,7 @@ let package = Package(
         .target(name: "VaultCache", dependencies: ["VaultModels"]),
         .target(name: "VaultLocal", dependencies: ["VaultModels"]),
         .target(name: "VaultTransfers", dependencies: ["VaultModels"]),
+        .target(name: "VaultAgent", dependencies: ["VaultModels", "VaultSecurity"]),
         .target(
             name: "VaultSFTP",
             dependencies: [
@@ -49,6 +51,7 @@ let package = Package(
         .testTarget(name: "VaultSFTPTests", dependencies: ["VaultSFTP"]),
         .testTarget(name: "VaultLocalTests", dependencies: ["VaultLocal"]),
         .testTarget(name: "VaultTransfersTests", dependencies: ["VaultTransfers", "VaultLocal"]),
+        .testTarget(name: "VaultAgentTests", dependencies: ["VaultAgent", "VaultSecurity", "VaultModels"]),
     ],
     swiftLanguageModes: [.v6]
 )

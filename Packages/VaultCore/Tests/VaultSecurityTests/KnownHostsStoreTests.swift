@@ -50,4 +50,15 @@ struct KnownHostsStoreTests {
         #expect(parsed["[10.0.0.1]:2222"]?.first?.keyType == "ecdsa-sha2-nistp256")
         #expect(parsed.count == 3)
     }
+
+    @Test func forgetsOneKeyOfAnEntry() async throws {
+        let store = KnownHostsStore(fileURL: tempURL())
+        try await store.trust(host: "h", port: 2222, key: ed)
+        try await store.trust(host: "h", port: 2222, key: ec)
+        try await store.forget(hostEntry: "[h]:2222", keyType: ed.keyType)
+        #expect(try await store.verdict(host: "h", port: 2222, key: ed) == .unknown)
+        #expect(try await store.verdict(host: "h", port: 2222, key: ec) == .trusted)
+        try await store.forget(hostEntry: "[h]:2222", keyType: ec.keyType)
+        #expect(try await store.allEntries().isEmpty)
+    }
 }

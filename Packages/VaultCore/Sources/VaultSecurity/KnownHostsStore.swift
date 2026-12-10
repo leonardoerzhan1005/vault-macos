@@ -65,6 +65,15 @@ public actor KnownHostsStore {
         try save(all)
     }
 
+    /// Removes one key of a known_hosts entry ("host" or "[host]:port" as listed by `allEntries`).
+    public func forget(hostEntry: String, keyType: String) throws {
+        var all = try load()
+        all[hostEntry]?.removeAll { $0.keyType == keyType }
+        if all[hostEntry]?.isEmpty == true { all[hostEntry] = nil }
+        entries = all
+        try save(all)
+    }
+
     public func allEntries() throws -> [(host: String, key: SSHPublicKey)] {
         try load().sorted { $0.key < $1.key }.flatMap { entry in entry.value.map { (host: entry.key, key: $0) } }
     }

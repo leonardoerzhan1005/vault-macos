@@ -73,6 +73,19 @@ public actor KeyStore {
         return try JSONDecoder().decode(SSHPrivateKeyMaterial.self, from: data)
     }
 
+    /// Like `material(for:)` but always asks for Touch ID (ssh-agent signatures).
+    /// Secure Enclave keys ask by themselves when they sign.
+    public func materialRequiringPresence(for keyID: UUID, reason: String) async throws -> SSHPrivateKeyMaterial {
+        if let handle = try keychain.read(SecretKey(owner: keyID, kind: .secureEnclaveKey), context: nil) {
+            return try JSONDecoder().decode(SSHPrivateKeyMaterial.self, from: handle)
+        }
+        let context = try await gate.authenticateFresh(reason: reason)
+        guard let data = try keychain.read(SecretKey(owner: keyID, kind: .privateKey), context: context) else {
+            throw VaultError.keyMalformed
+        }
+        return try JSONDecoder().decode(SSHPrivateKeyMaterial.self, from: data)
+    }
+
     /// Restores material from a backup under a known id.
     public func restore(_ material: SSHPrivateKeyMaterial, id: UUID) throws {
         if case .secureEnclaveP256 = material { return }  // device-bound, never in backups

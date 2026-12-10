@@ -228,6 +228,12 @@ struct SessionView: View {
             if !model.editor.sessions.isEmpty {
                 EditingMenu(editor: model.editor)
             }
+            Button {
+                if let active { model.perform(.openInTerminal, items: [], in: active) }
+            } label: { Label("Terminal", systemImage: "terminal") }
+                .keyboardShortcut("t", modifiers: [.command, .control])
+                .help("Open a terminal in this folder (⌃⌘T)")
+                .disabled(active == nil)
             Button { model.transfersExpanded.toggle() } label: {
                 Label("Transfers", systemImage: "arrow.up.arrow.down.circle")
             }

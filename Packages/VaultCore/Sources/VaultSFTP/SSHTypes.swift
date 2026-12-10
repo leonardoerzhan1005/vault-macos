@@ -19,6 +19,8 @@ public struct SSHEndpoint: Sendable, Hashable {
 public enum SSHCredential: Sendable {
     case password(String)
     case privateKey(SSHPrivateKeyMaterial)
+    /// "Agent" sign-in: every key in the vault, offered in order until the server accepts one.
+    case privateKeys([SSHPrivateKeyMaterial])
 }
 
 /// Asked when the server's host key is not trusted yet (or has changed).

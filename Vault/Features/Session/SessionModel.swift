@@ -1,4 +1,5 @@
 import AppKit
+import SwiftData
 import Foundation
 import Observation
 import VaultCache
@@ -121,10 +122,11 @@ final class SessionModel {
         let target = target
         let secrets = env.secrets
         let keys = env.keys
+        let agentKeyIDs = target.authType == .agent ? Self.vaultKeyIDs(env: env) : []
         let session = SSHSession(
             endpoint: target.endpoint,
             knownHosts: env.knownHosts,
-            credential: { try await Self.credential(for: target, secrets: secrets, keys: keys) },
+            credential: { try await Self.credential(for: target, secrets: secrets, keys: keys, agentKeyIDs: agentKeyIDs) },
             approveHostKey: { [weak self] challenge in
                 await self?.askHostKey(challenge) ?? false
             })
@@ -244,7 +246,7 @@ final class SessionModel {
         case .refresh:
             pane.refresh()
         case .openInTerminal:
-            break  // Stage 6.
+            openInTerminal(items, in: pane)
         case .quickLook:
             QuickLookController.shared.toggle(items, pane: pane, connection: target.connectionID) { [weak self] error in
                 self?.env?.present(error, title: "Cannot preview")
@@ -416,6 +418,22 @@ final class SessionModel {
         }
     }
 
+    private func openInTerminal(_ items: [RemoteItem], in pane: FilePaneModel) {
+        let folder = items.count == 1 && items[0].isDirectoryLike ? items[0].path : pane.path
+        if pane.kind == .local {
+            TerminalLauncher.openLocal(folder: URL(fileURLWithPath: folder.string, isDirectory: true))
+            return
+        }
+        let agent = env?.agent
+        let useAgent = target.authType != .password && agent?.isRunning == true
+        do {
+            try TerminalLauncher.openSSH(
+                endpoint: target.endpoint, folder: folder, identityAgent: useAgent ? agent?.displayPath : nil)
+        } catch {
+            env?.present(error, title: "Could not open Terminal")
+        }
+    }
+
     private func openFile(_ item: RemoteItem, in pane: FilePaneModel) {
         if pane.kind == .local {
             NSWorkspace.shared.open(URL(fileURLWithPath: item.path.string))
@@ -460,8 +478,16 @@ final class SessionModel {
 
     // MARK: Credentials
 
+    /// Every key in the vault for "Agent" sign-in; Secure Enclave keys last, since each
+    /// attempt with them asks for Touch ID.
+    private static func vaultKeyIDs(env: AppEnvironment) -> [UUID] {
+        let descriptor = FetchDescriptor<SSHKeyRecord>(sortBy: [SortDescriptor(\.createdAt)])
+        let records = (try? env.modelContainer.mainContext.fetch(descriptor)) ?? []
+        return records.filter { !$0.isSecureEnclave }.map(\.id) + records.filter(\.isSecureEnclave).map(\.id)
+    }
+
     private nonisolated static func credential(
-        for target: SessionTarget, secrets: SecretStore, keys: KeyStore
+        for target: SessionTarget, secrets: SecretStore, keys: KeyStore, agentKeyIDs: [UUID]
     ) async throws -> SSHCredential {
         switch target.authType {
         case .password:
@@ -473,7 +499,11 @@ final class SessionModel {
             guard let keyRef = target.keyRef else { throw VaultError.keyMalformed }
             return .privateKey(try await keys.material(for: keyRef, reason: "connect to \(target.name)"))
         case .agent:
-            throw VaultError.remote("SSH agent sign-in is not available yet. Choose a password or a key for this server.")
+            var materials: [SSHPrivateKeyMaterial] = []
+            for id in agentKeyIDs {
+                materials.append(try await keys.material(for: id, reason: "connect to \(target.name)"))
+            }
+            return .privateKeys(materials)
         }
     }
 }

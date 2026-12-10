@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import VaultSecurity
 
 struct SettingsView: View {
     var body: some View {
@@ -9,8 +11,12 @@ struct SettingsView: View {
                 .tabItem { Label("Security", systemImage: "lock") }
             TransferSettingsView()
                 .tabItem { Label("Transfers", systemImage: "arrow.up.arrow.down") }
+            AgentSettingsView()
+                .tabItem { Label("SSH Agent", systemImage: "key.horizontal") }
+            KnownHostsSettingsView()
+                .tabItem { Label("Known Hosts", systemImage: "checkmark.shield") }
         }
-        .frame(width: 460)
+        .frame(width: 560)
     }
 }
 
@@ -82,10 +88,16 @@ struct TransferSettingsView: View {
 struct GeneralSettingsView: View {
     @AppStorage(SessionTabs.openInTabsKey) private var openInTabs = true
     @AppStorage(RemoteEditController.editorKey) private var editorPath = ""
+    @AppStorage(TerminalApp.key) private var terminalApp = TerminalApp.terminal.rawValue
 
     var body: some View {
         Form {
             Toggle("Open servers in tabs", isOn: $openInTabs)
+            Picker("Terminal app", selection: $terminalApp) {
+                ForEach(TerminalApp.allCases) { app in
+                    Text(app.title).tag(app.rawValue).disabled(app.url == nil)
+                }
+            }
             LabeledContent("Editor for “Edit”") {
                 HStack {
                     Text(editorPath.isEmpty ? "Default app for the file type" : FileManager.default.displayName(atPath: editorPath))
@@ -101,5 +113,96 @@ struct GeneralSettingsView: View {
         }
         .formStyle(.grouped)
         .padding()
+    }
+}
+
+struct AgentSettingsView: View {
+    @Environment(AppEnvironment.self) private var env
+    @State private var enabled = UserDefaults.standard.bool(forKey: AgentService.enabledKey)
+
+    var body: some View {
+        let agent = env.agent
+        Form {
+            Toggle("Run Vault's SSH agent", isOn: $enabled)
+                .onChange(of: enabled) { _, value in agent.isEnabled = value }
+            LabeledContent("Status") {
+                if let error = agent.errorMessage {
+                    Text(error).foregroundStyle(.red)
+                } else {
+                    Text(agent.isRunning ? "Running" : "Off").foregroundStyle(.secondary)
+                }
+            }
+            Section {
+                Text(agent.configSnippet)
+                    .font(.system(.body, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack {
+                    Spacer()
+                    Button("Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(agent.configSnippet, forType: .string)
+                    }
+                }
+            } header: {
+                Text("Add to ~/.ssh/config")
+            } footer: {
+                Text("ssh, git and other tools then sign in with the keys stored in Vault. Every signature asks for Touch ID, and nothing is offered while Vault is locked or not running.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+    }
+}
+
+struct KnownHostsSettingsView: View {
+    @Environment(AppEnvironment.self) private var env
+    @State private var entries: [KnownHostRow] = []
+    @State private var selection: Set<KnownHostRow.ID> = []
+
+    struct KnownHostRow: Identifiable, Hashable {
+        var id: String { "\(host) \(keyType)" }
+        let host: String
+        let keyType: String
+        let fingerprint: String
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Servers whose identity you confirmed. Remove one to be asked again on the next connection.")
+                .foregroundStyle(.secondary)
+            Table(entries, selection: $selection) {
+                TableColumn("Host", value: \.host)
+                TableColumn("Key", value: \.keyType).width(min: 90, ideal: 130)
+                TableColumn("Fingerprint", value: \.fingerprint)
+            }
+            .frame(minHeight: 240)
+            HStack {
+                Button("Remove") { remove() }
+                    .disabled(selection.isEmpty)
+                Spacer()
+                Text("\(entries.count) keys").foregroundStyle(.secondary)
+            }
+        }
+        .padding()
+        .task { await reload() }
+    }
+
+    private func reload() async {
+        let all = (try? await env.knownHosts.allEntries()) ?? []
+        entries = all.map { KnownHostRow(host: $0.host, keyType: $0.key.keyType, fingerprint: $0.key.fingerprint) }
+    }
+
+    private func remove() {
+        let doomed = entries.filter { selection.contains($0.id) }
+        let store = env.knownHosts
+        Task {
+            for entry in doomed {
+                try? await store.forget(hostEntry: entry.host, keyType: entry.keyType)
+            }
+            selection = []
+            await reload()
+        }
     }
 }
