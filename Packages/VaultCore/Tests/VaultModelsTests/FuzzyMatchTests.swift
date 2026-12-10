@@ -17,3 +17,16 @@ struct FuzzyMatchTests {
         #expect(wordStart > scattered)
     }
 }
+
+struct NaturalKeyTests {
+    func sorted(_ names: [String]) -> [String] {
+        names.sorted { NaturalKey($0).compare(NaturalKey($1)) == .orderedAscending }
+    }
+
+    @Test func finderLikeOrder() {
+        #expect(sorted(["file-10.txt", "file-2.txt", "File-1.txt"]) == ["File-1.txt", "file-2.txt", "file-10.txt"])
+        #expect(sorted(["b", "Á", "a", "10", "9"]) == ["9", "10", "a", "Á", "b"])
+        #expect(sorted(["img007", "img7", "img10"]).last == "img10")
+        #expect(NaturalKey("same").compare(NaturalKey("same")) == .orderedSame)
+    }
+}
