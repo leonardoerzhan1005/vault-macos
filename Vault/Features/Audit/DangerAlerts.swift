@@ -2,7 +2,6 @@ import AppKit
 import Observation
 import SwiftUI
 import VaultAudit
-import VaultModels
 
 enum AlertSettings {
     static let sirenKey = "dangerSiren"
@@ -12,51 +11,10 @@ enum AlertSettings {
     static let sirenFileName = "VaultSiren.wav"
 }
 
-/// A siren drawn in code (no borrowed sound): a tone sweeping up and down, written once
-/// as a WAV into the app's Library/Sounds, where notifications can use it by name.
+/// The siren: a tone sweeping between 650 and 1450 Hz, generated for Vault (no borrowed
+/// sound) and shipped in the app bundle, where notifications find it by name.
 enum SirenSound {
-    static var url: URL {
-        let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
-        return library.appendingPathComponent("Sounds", isDirectory: true).appendingPathComponent(AlertSettings.sirenFileName)
-    }
-
-    /// Writes the file if it isn't there yet.
-    static func install() {
-        guard !FileManager.default.fileExists(atPath: url.path) else { return }
-        do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try wav(seconds: 6).write(to: url, options: .atomic)
-        } catch {
-            Log.vault.error("Siren sound not written: \(error.localizedDescription, privacy: .public)")
-        }
-    }
-
-    /// 16-bit mono PCM: a wail between 650 and 1450 Hz, one cycle per 1.2 s.
-    static func wav(seconds: Double, rate: Int = 22_050) -> Data {
-        let count = Int(seconds * Double(rate))
-        var samples = [Int16](repeating: 0, count: count)
-        var phase = 0.0
-        for index in 0..<count {
-            let t = Double(index) / Double(rate)
-            let sweep = 0.5 - 0.5 * cos(2 * .pi * t / 1.2)
-            let frequency = 650 + 800 * sweep
-            phase += 2 * .pi * frequency / Double(rate)
-            // A little third harmonic makes it cut through like a real siren.
-            let value = 0.8 * sin(phase) + 0.2 * sin(3 * phase)
-            let fade = min(1, t / 0.05, (seconds - t) / 0.05)
-            samples[index] = Int16(max(-1, min(1, value * fade)) * 0.85 * Double(Int16.max))
-        }
-        var data = Data()
-        func append<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
-        let bytes = count * 2
-        data.append(contentsOf: Array("RIFF".utf8)); append(UInt32(36 + bytes))
-        data.append(contentsOf: Array("WAVE".utf8))
-        data.append(contentsOf: Array("fmt ".utf8)); append(UInt32(16)); append(UInt16(1)); append(UInt16(1))
-        append(UInt32(rate)); append(UInt32(rate * 2)); append(UInt16(2)); append(UInt16(16))
-        data.append(contentsOf: Array("data".utf8)); append(UInt32(bytes))
-        samples.forEach { append($0) }
-        return data
-    }
+    static var url: URL? { Bundle.main.url(forResource: "VaultSiren", withExtension: "wav") }
 }
 
 /// While Vault runs, a danger alert opens a red window on top of everything and the siren
@@ -110,10 +68,9 @@ final class DangerAlertCenter {
     func unsnooze() { UserDefaults.standard.removeObject(forKey: AlertSettings.snoozedUntilKey) }
 
     func playSiren() {
-        SirenSound.install()
         stopTask?.cancel()
         sound?.stop()
-        guard let sound = NSSound(contentsOf: SirenSound.url, byReference: true) else { return }
+        guard let url = SirenSound.url, let sound = NSSound(contentsOf: url, byReference: true) else { return }
         sound.loops = UserDefaults.standard.object(forKey: AlertSettings.repeatKey) as? Bool ?? true
         sound.play()
         self.sound = sound

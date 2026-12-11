@@ -170,7 +170,6 @@ final class EditorRegistry {
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
-        SirenSound.install()
     }
 
     /// Show site-down / certificate alerts even while Vault is the frontmost app. Danger

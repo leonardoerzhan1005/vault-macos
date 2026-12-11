@@ -280,7 +280,6 @@ final class SiteMonitorService {
             content.sound = .default
             content.interruptionLevel = .active
         case .danger:
-            SirenSound.install()
             let siren = UserDefaults.standard.object(forKey: AlertSettings.sirenKey) as? Bool ?? true
             content.sound = siren && !DangerAlertCenter.shared.isSnoozed
                 ? UNNotificationSound(named: UNNotificationSoundName(rawValue: AlertSettings.sirenFileName)) : .default
