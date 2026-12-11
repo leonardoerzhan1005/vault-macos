@@ -72,6 +72,7 @@ public struct ServerStats: Sendable, Hashable {
     // MARK: Script
 
     static let body = #"""
+    T=""; command -v timeout >/dev/null 2>&1 && T="timeout 5"
     echo "@@load"; cat /proc/loadavg 2>/dev/null
     echo "@@cores"; nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo
     echo "@@stat1"; head -n 1 /proc/stat 2>/dev/null
@@ -79,8 +80,8 @@ public struct ServerStats: Sendable, Hashable {
     echo "@@stat2"; head -n 1 /proc/stat 2>/dev/null
     echo "@@mem"; grep -E '^(MemTotal|MemAvailable|MemFree|Buffers|Cached|SwapTotal|SwapFree):' /proc/meminfo 2>/dev/null
     echo "@@uptime"; cat /proc/uptime 2>/dev/null
-    echo "@@df"; df -Pk -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs 2>/dev/null | head -n 40
-    echo "@@ps"; ps -eo pid=,user=,pcpu=,pmem=,comm= --sort=-pcpu 2>/dev/null | head -n 8
+    echo "@@df"; $T df -Pk -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs 2>/dev/null | head -n 40
+    echo "@@ps"; $T ps -eo pid=,user=,pcpu=,pmem=,comm= --sort=-pcpu 2>/dev/null | head -n 8
     """#
 
     /// Same transport as the audit: base64 into /bin/sh, stderr folded in, exit 0.
