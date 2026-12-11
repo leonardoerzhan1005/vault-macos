@@ -123,6 +123,8 @@ final class SessionModel {
     let windowID = UUID()
 
     @ObservationIgnored private var session: SSHSession?
+    /// The connection, for tools that run a fixed command on it (audit, monitoring setup).
+    var sessionForTools: SSHSession? { state == .connected ? session : nil }
     @ObservationIgnored private var hostKeyContinuation: CheckedContinuation<Bool, Never>?
     @ObservationIgnored private var stateTask: Task<Void, Never>?
     @ObservationIgnored var onVisit: ((RemotePath) -> Void)?

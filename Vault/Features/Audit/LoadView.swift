@@ -65,6 +65,7 @@ struct LoadView: View {
                 Text("updated \(stats.date.formatted(date: .omitted, time: .standard)) · every 5 s")
                     .foregroundStyle(.secondary)
             }
+            BackgroundChecksButton(model: model)
         }
     }
 

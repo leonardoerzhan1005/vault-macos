@@ -55,3 +55,38 @@ struct ServerStatsTests {
         #expect(ServerStats.command.hasSuffix("| base64 -d | sh 2>&1; exit 0"))
     }
 }
+
+struct MonitorScriptTests {
+    @Test func keyLineIsRestrictedToTheScript() {
+        let line = MonitorScript.authorizedKeysLine(publicKey: "ssh-ed25519 AAAAC3Nza")
+        #expect(line.hasPrefix(#"restrict,command="sh \"$HOME/.vault/monitor.sh\"" ssh-ed25519 AAAAC3Nza vault-monitor"#))
+    }
+
+    @Test func installNeverRewritesAuthorizedKeys() throws {
+        let command = MonitorScript.installCommand(publicKey: "ssh-ed25519 AAAAC3Nza")
+        let encoded = try #require(command.split(separator: " ").dropFirst().first)
+        let body = String(decoding: try #require(Data(base64Encoded: String(encoded))), as: UTF8.self)
+        #expect(body.contains(">> \"$HOME/.ssh/authorized_keys\""))
+        #expect(!body.contains("> \"$HOME/.ssh/authorized_keys\"\n"))
+        #expect(body.contains("grep -qF \"AAAAC3Nza\""))
+    }
+
+    @Test func scriptStaysReadOnlyAndSplits() {
+        for forbidden in [" rm ", "sudo", "systemctl restart", "docker run"] {
+            #expect(!MonitorScript.script.contains(forbidden), "\(forbidden)")
+        }
+        let output = Fixture.output + "\n@@@@vault-stats\n@@load\n0.5 0.4 0.3 1/2 3\n@@cores\n2\n"
+        let (report, stats) = MonitorScript.parse(output)
+        #expect(!report.sites.isEmpty)
+        #expect(stats?.cores == 2)
+        #expect(report.certificateTools == ["tool certbot"])
+    }
+
+    @Test func problemsAreKeyedAndSkipOldStoppedContainers() {
+        let report = AuditReport(output: Fixture.output)
+        let problems = MonitorScript.problems(in: report)
+        // api.example.com's backend on 4999 is dead; "old" redis exited weeks ago but has restart: always.
+        #expect(problems.values.contains { $0.contains("4999") })
+        #expect(problems.keys.contains("container|old"))
+    }
+}

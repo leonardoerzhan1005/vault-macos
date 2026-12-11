@@ -73,7 +73,7 @@ final class AppEnvironment {
         self.keys = keys
         self.lock = lock
         self.agent = AgentService(keys: keys, container: modelContainer, lock: lock)
-        self.monitor = SiteMonitorService()
+        self.monitor = SiteMonitorService(keychain: keychain, knownHosts: knownHosts)
     }
 
     static func live() -> AppEnvironment {

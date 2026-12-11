@@ -65,6 +65,7 @@ struct AuditView: View {
             }
             .buttonStyle(ClassicBarButtonStyle())
             .disabled(audit.isRunning)
+            BackgroundChecksButton(model: model)
         }
     }
 

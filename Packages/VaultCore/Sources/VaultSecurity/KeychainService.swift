@@ -8,6 +8,8 @@ public enum SecretKind: String, Sendable, CaseIterable {
     case passphrase
     case privateKey
     case secureEnclaveKey
+    /// The background-monitoring key (can only run the check script on servers).
+    case monitorKey
 }
 
 /// Address of one secret: owner (connection or key UUID) + kind.
@@ -28,6 +30,9 @@ public enum SecretProtection: Sendable {
     case userPresence
     /// Readable while the Mac is unlocked (used for Secure Enclave handles, which are useless off-device).
     case whenUnlocked
+    /// Readable after the first login since boot, also while the screen is locked. Only
+    /// for the monitoring key, which servers restrict to the read-only check script.
+    case afterFirstUnlock
 }
 
 /// An authenticated LocalAuthentication context that can be reused for ~5 minutes.
@@ -87,6 +92,8 @@ public struct SystemKeychain: KeychainService {
             query[kSecAttrAccessControl as String] = access
         case .whenUnlocked:
             query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        case .afterFirstUnlock:
+            query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         }
         let status = SecItemAdd(query as CFDictionary, nil)
         guard status == errSecSuccess else { throw Self.map(status) }

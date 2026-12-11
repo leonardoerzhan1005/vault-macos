@@ -15,7 +15,7 @@ struct MonitoringView: View {
             if lock.isLocked {
                 ContentUnavailableView("Vault is locked", systemImage: "lock",
                                        description: Text("Unlock Vault to see the monitored sites. Checks and notifications keep running."))
-            } else if env.monitor.sites.isEmpty {
+            } else if env.monitor.sites.isEmpty && env.monitor.servers.isEmpty {
                 ContentUnavailableView {
                     Label("No monitored sites yet", systemImage: "bell.badge")
                 } description: {
@@ -29,7 +29,7 @@ struct MonitoringView: View {
         .toolbar {
             ToolbarItemGroup {
                 if env.monitor.isChecking { ProgressView().controlSize(.small) }
-                Button { Task { await env.monitor.checkAll() } } label: {
+                Button { Task { await env.monitor.checkAll(); await env.monitor.checkServers() } } label: {
                     Label("Check Now", systemImage: "arrow.clockwise")
                 }
                 .disabled(env.monitor.isChecking || env.monitor.sites.isEmpty || lock.isLocked)
@@ -57,6 +57,9 @@ struct MonitoringView: View {
             ForEach(env.monitor.groups) { group in
                 Section(isExpanded: Binding(get: { !collapsed.contains(group.id) },
                                             set: { if $0 { collapsed.remove(group.id) } else { collapsed.insert(group.id) } })) {
+                    if let id = group.connectionID, let server = env.monitor.servers[id] {
+                        ServerCheckRow(server: server)
+                    }
                     ForEach(group.sites) { site in
                         MonitoringRow(site: site, record: env.monitor.records[site.id])
                             .contextMenu {
@@ -107,6 +110,41 @@ struct MonitoringView: View {
                     .help("Connect, then run Server Audit again to refresh its sites")
             }
         }
+    }
+}
+
+/// The hourly background check of one server: when, and what's wrong inside it.
+private struct ServerCheckRow: View {
+    let server: MonitoredServer
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                StatusDot(status: server.status)
+                Image(systemName: "clock.badge.checkmark").foregroundStyle(.secondary)
+                Text(headline).fontWeight(.medium)
+                Spacer()
+            }
+            if let error = server.lastError {
+                Text(error).font(.caption).foregroundStyle(.red).lineLimit(2)
+            }
+            ForEach(server.problems.values.sorted(), id: \.self) { problem in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    StatusDot(status: .problem)
+                    Text(problem).font(.caption).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.leading, 18)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var headline: String {
+        guard let checked = server.lastCheck else { return "Hourly server check: not run yet" }
+        let when = checked.formatted(date: .omitted, time: .shortened)
+        if server.lastError != nil { return "Hourly server check failed at \(when)" }
+        return server.problems.isEmpty ? "Server OK (containers, web server, backends) · \(when)"
+                                       : "\(server.problems.count) problem(s) inside the server · \(when)"
     }
 }
 

@@ -5,6 +5,7 @@ import os
 import UserNotifications
 import VaultAudit
 import VaultModels
+import VaultSecurity
 
 enum MonitorSettings {
     static let enabledKey = "siteMonitorEnabled"
@@ -26,7 +27,11 @@ final class SiteMonitorService {
     private(set) var records: [String: MonitorRecord] = [:]
     private(set) var isChecking = false
     /// Last load seen for each server (from an open "Load" view), by connection id.
-    private(set) var loads: [UUID: LoadSnapshot] = [:]
+    var loads: [UUID: LoadSnapshot] = [:]
+    /// Servers checked every hour with the monitoring key.
+    var servers: [UUID: MonitoredServer] = [:]
+    @ObservationIgnored let keychain: (any KeychainService)?
+    @ObservationIgnored let knownHosts: KnownHostsStore?
     private(set) var lastRun: Date?
 
     @ObservationIgnored private var scheduler: NSBackgroundActivityScheduler?
@@ -42,8 +47,10 @@ final class SiteMonitorService {
     @ObservationIgnored private let fileURL: URL
     private static let log = Logger(subsystem: Log.subsystem, category: "monitor")
 
-    init(fileURL: URL = SiteMonitorService.defaultURL()) {
+    init(fileURL: URL = SiteMonitorService.defaultURL(), keychain: (any KeychainService)? = nil, knownHosts: KnownHostsStore? = nil) {
         self.fileURL = fileURL
+        self.keychain = keychain
+        self.knownHosts = knownHosts
         UserDefaults.standard.register(defaults: [
             MonitorSettings.enabledKey: true,
             MonitorSettings.intervalMinutesKey: MonitorSettings.defaultInterval,
@@ -81,22 +88,30 @@ final class SiteMonitorService {
 
     var groups: [ServerGroup] {
         let byServer = Dictionary(grouping: sites) { $0.connectionID?.uuidString ?? $0.server }
-        return byServer.values.map { sites in
+        var result = byServer.values.map { sites in
             let sorted = sites.sorted { a, b in
                 let (sa, sb) = (status(of: a), status(of: b))
                 return sa != sb ? sa > sb : a.host < b.host
             }
-            let worst = sites.map { status(of: $0) }.filter { $0 != .unknown }.max() ?? .unknown
+            var statuses = sites.map { status(of: $0) }
+            if let id = sites[0].connectionID, let server = servers[id] { statuses.append(server.status) }
+            let worst = statuses.filter { $0 != .unknown }.max() ?? .unknown
             return ServerGroup(server: sites[0].server, connectionID: sites[0].connectionID, sites: sorted, status: worst)
         }
+        // Servers checked hourly that have no monitored sites yet.
+        for server in servers.values where !sites.contains(where: { $0.connectionID == server.connectionID }) {
+            result.append(ServerGroup(server: server.name, connectionID: server.connectionID, sites: [], status: server.status))
+        }
+        return result
         .sorted { $0.status != $1.status ? $0.status > $1.status : $0.server.localizedStandardCompare($1.server) == .orderedAscending }
     }
 
     /// Worst status of the sites found on one connection (nil when none are monitored).
     func status(ofConnection id: UUID) -> AuditStatus? {
-        let mine = sites.filter { $0.connectionID == id }
-        guard !mine.isEmpty else { return nil }
-        return mine.map { status(of: $0) }.filter { $0 != .unknown }.max() ?? .unknown
+        var statuses = sites.filter { $0.connectionID == id }.map { status(of: $0) }
+        if let server = servers[id] { statuses.append(server.status) }
+        guard !statuses.isEmpty else { return nil }
+        return statuses.filter { $0 != .unknown }.max() ?? .unknown
     }
 
     var downCount: Int { sites.filter { records[$0.id]?.isDown == true }.count }
@@ -112,7 +127,8 @@ final class SiteMonitorService {
     }
 
     var overallStatus: AuditStatus {
-        sites.map { status(of: $0) }.filter { $0 != .unknown }.max() ?? (sites.isEmpty ? .ok : .unknown)
+        let statuses = sites.map { status(of: $0) } + servers.values.map(\.status)
+        return statuses.filter { $0 != .unknown }.max() ?? (statuses.isEmpty ? .ok : .unknown)
     }
 
     // MARK: Schedule
@@ -133,6 +149,12 @@ final class SiteMonitorService {
         self.scheduler = scheduler
         if !sites.isEmpty { Task { await checkAll() } }
         startHourlyReport()
+        if !servers.isEmpty {
+            Task {
+                try? await Task.sleep(for: .seconds(20))
+                await checkServers()
+            }
+        }
     }
 
     // MARK: Hourly report
@@ -157,6 +179,7 @@ final class SiteMonitorService {
             guard let service else { return completion(.finished) }
             Task { @MainActor in
                 await service.checkAll()
+                await service.checkServers()
                 await service.sendHourlyReport()
                 completion(.finished)
             }
@@ -175,6 +198,10 @@ final class SiteMonitorService {
                 if days < 0 { still.append("\(site.host): SSL expired") } else if days < AuditAnalyzer.expiringNowDays { still.append("\(site.host): SSL ends in \(days) d") }
             }
             if record.certificateError != nil { still.append("\(site.host): SSL not trusted") }
+        }
+        for server in servers.values {
+            if server.consecutiveFailures >= 2 { still.append("\(server.name): background check fails (\(server.lastError ?? "no answer"))") }
+            still += server.problems.values.sorted().map { "\(server.name): \($0)" }
         }
         for load in loads.values where load.auditStatus == .problem && now.timeIntervalSince(load.date) < 7200 {
             still.append("\(load.server): high load (CPU \(Int((load.cpu ?? 0) * 100))%, RAM \(Int(load.memory * 100))%, disk \(Int((load.disk ?? 0) * 100))%)")
@@ -334,7 +361,7 @@ final class SiteMonitorService {
                                 body: "This is a test of Vault’s danger alert. Press Acknowledge to silence it."))
     }
 
-    private func post(_ alert: MonitorAlert, log: Bool = true) async {
+    func post(_ alert: MonitorAlert, log: Bool = true) async {
         if log {
             events.append(Event(date: Date(), title: alert.title, severity: alert.severity.rawValue))
             events.removeAll { Date().timeIntervalSince($0.date) > 86_400 }
@@ -379,6 +406,7 @@ final class SiteMonitorService {
         var sites: [MonitoredSite]
         var records: [String: MonitorRecord]
         var loads: [UUID: LoadSnapshot]?
+        var servers: [UUID: MonitoredServer]?
     }
 
     private func load() {
@@ -387,12 +415,13 @@ final class SiteMonitorService {
         sites = stored.sites
         records = stored.records
         loads = stored.loads ?? [:]
+        servers = stored.servers ?? [:]
     }
 
-    private func save() {
+    func save() {
         do {
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(Stored(sites: sites, records: records, loads: loads))
+            let data = try JSONEncoder().encode(Stored(sites: sites, records: records, loads: loads, servers: servers))
             try data.write(to: fileURL, options: [.atomic])
         } catch {
             Self.log.error("Saving monitored sites failed: \(error.localizedDescription, privacy: .public)")
