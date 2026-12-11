@@ -21,6 +21,7 @@ public actor SSHSession {
     private var connectTask: Task<Void, Error>?
     private var keepAliveTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
+    private var pendingClose: SSHClient?
     private var isClosed = false
     private(set) public var state: SessionState = .idle {
         didSet { if state != oldValue { stateContinuation.yield(state) } }
@@ -170,7 +171,8 @@ public actor SSHSession {
         }
         // Another attempt won meanwhile: keep it, close ours. (No await between check and swap.)
         if client?.isConnected == true, navigation?.isActive == true {
-            Task { try? await newNavigation.close(); try? await newClient.close() }
+            try? await newNavigation.close()
+            try? await newClient.close()
         } else {
             client = newClient
             navigation = newNavigation
@@ -248,15 +250,22 @@ public actor SSHSession {
         if let identity, client.map({ ObjectIdentifier($0) }) != identity { return }
         Log.network.info("Connection dropped; reconnecting")
         keepAliveTask?.cancel()
-        let oldClient = client
+        pendingClose = client
         client = nil
         navigation = nil
         // Claim the reconnect before any await, so a second drop report can't start
         // another loop while the old client is closing.
         reconnectTask = Task { [weak self] in
-            try? await oldClient?.close()
-            await self?.reconnectLoop()
+            await self?.closeDroppedThenReconnect()
         }
+    }
+
+    /// The dropped client stays in actor state until closed (it isn't Sendable).
+    private func closeDroppedThenReconnect() async {
+        let old = pendingClose
+        pendingClose = nil
+        try? await old?.close()
+        await reconnectLoop()
     }
 
     private func reconnectLoop() async {

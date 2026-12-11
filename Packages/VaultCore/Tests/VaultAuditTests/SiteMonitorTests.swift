@@ -83,7 +83,7 @@ struct InFlightTests {
 
     @Test func overlappingRunsCountAFailureOnce() async {
         // Two triggers at the same moment, as the timer and "Check Now" can be.
-        let monitor = await OverlapHarness()
+        let monitor = OverlapHarness()
         async let first: Void = monitor.run(["shop"])
         async let second: Void = monitor.run(["shop"])
         _ = await (first, second)
