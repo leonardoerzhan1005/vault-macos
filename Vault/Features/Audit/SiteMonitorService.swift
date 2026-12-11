@@ -10,6 +10,7 @@ enum MonitorSettings {
     static let enabledKey = "siteMonitorEnabled"
     static let intervalMinutesKey = "siteMonitorIntervalMinutes"
     static let addFromAuditKey = "siteMonitorAddFromAudit"
+    static let menuBarKey = "siteMonitorMenuBarIcon"
     static let defaultInterval = 5
 }
 
@@ -50,6 +51,55 @@ final class SiteMonitorService {
     }
 
     func isMonitored(_ id: String) -> Bool { sites.contains { $0.id == id } }
+
+    func status(of site: MonitoredSite) -> AuditStatus {
+        records[site.id]?.status() ?? .unknown
+    }
+
+    /// Sites of one server, worst first.
+    struct ServerGroup: Identifiable {
+        let server: String
+        let connectionID: UUID?
+        let sites: [MonitoredSite]
+        let status: AuditStatus
+        var id: String { connectionID?.uuidString ?? server }
+    }
+
+    var groups: [ServerGroup] {
+        let byServer = Dictionary(grouping: sites) { $0.connectionID?.uuidString ?? $0.server }
+        return byServer.values.map { sites in
+            let sorted = sites.sorted { a, b in
+                let (sa, sb) = (status(of: a), status(of: b))
+                return sa != sb ? sa > sb : a.host < b.host
+            }
+            let worst = sites.map { status(of: $0) }.filter { $0 != .unknown }.max() ?? .unknown
+            return ServerGroup(server: sites[0].server, connectionID: sites[0].connectionID, sites: sorted, status: worst)
+        }
+        .sorted { $0.status != $1.status ? $0.status > $1.status : $0.server.localizedStandardCompare($1.server) == .orderedAscending }
+    }
+
+    /// Worst status of the sites found on one connection (nil when none are monitored).
+    func status(ofConnection id: UUID) -> AuditStatus? {
+        let mine = sites.filter { $0.connectionID == id }
+        guard !mine.isEmpty else { return nil }
+        return mine.map { status(of: $0) }.filter { $0 != .unknown }.max() ?? .unknown
+    }
+
+    var downCount: Int { sites.filter { records[$0.id]?.isDown == true }.count }
+
+    /// Certificates expired, untrusted, or ending within 30 days.
+    var certificateIssueCount: Int {
+        sites.filter { site in
+            guard let record = records[site.id] else { return false }
+            if record.certificateError != nil { return true }
+            guard let expiry = record.certificateExpiry else { return false }
+            return AuditAnalyzer.daysLeft(until: expiry, now: Date()) < AuditAnalyzer.expiringSoonDays
+        }.count
+    }
+
+    var overallStatus: AuditStatus {
+        sites.map { status(of: $0) }.filter { $0 != .unknown }.max() ?? (sites.isEmpty ? .ok : .unknown)
+    }
 
     // MARK: Schedule
 

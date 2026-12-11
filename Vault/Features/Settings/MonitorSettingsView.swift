@@ -9,6 +9,8 @@ struct MonitorSettingsView: View {
     @AppStorage(MonitorSettings.enabledKey) private var enabled = true
     @AppStorage(MonitorSettings.intervalMinutesKey) private var interval = MonitorSettings.defaultInterval
     @AppStorage(MonitorSettings.addFromAuditKey) private var addFromAudit = true
+    @AppStorage(MonitorSettings.menuBarKey) private var menuBarIcon = true
+    @Environment(\.openWindow) private var openWindow
     @State private var authorization: UNAuthorizationStatus?
 
     var body: some View {
@@ -25,6 +27,10 @@ struct MonitorSettingsView: View {
                 }
                 .disabled(!enabled)
                 Toggle("Watch sites found by Server Audit", isOn: $addFromAudit)
+                Toggle("Show status in the menu bar", isOn: $menuBarIcon)
+                LabeledContent("All servers at a glance") {
+                    Button("Open Monitoring Window") { openWindow(id: "monitoring") }
+                }
                 LabeledContent("Notifies when") {
                     Text("A site doesn’t answer twice in a row or answers 5xx; it comes back; the SSL certificate expires in 30, 14, 7, 3 or 1 days, has expired, or isn’t trusted.")
                         .foregroundStyle(.secondary)

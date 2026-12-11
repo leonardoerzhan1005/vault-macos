@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import VaultAudit
 import VaultModels
 import VaultStore
 
@@ -71,6 +72,10 @@ struct MainView: View {
                 } label: {
                     Label("More", systemImage: "ellipsis.circle")
                 }
+                Button { openWindow(id: "monitoring") } label: {
+                    Label("Monitoring", systemImage: env.monitor.overallStatus >= .warning ? "bell.badge" : "bell")
+                }
+                .help(monitoringHelp)
                 Button { env.activeSheet = .newConnection } label: {
                     Label("New Connection", systemImage: "plus")
                 }
@@ -103,6 +108,12 @@ struct MainView: View {
                  : "Its saved password is removed from the Keychain.")
         }
         .vaultErrorAlert(env, onlyWithoutSheet: true)
+    }
+
+    private var monitoringHelp: String {
+        let monitor = env.monitor
+        guard !monitor.sites.isEmpty else { return "Monitoring of all servers (⇧⌘M)" }
+        return "Monitoring (⇧⌘M): \(monitor.sites.count) sites, \(monitor.downCount) down, \(monitor.certificateIssueCount) SSL to renew"
     }
 
     // MARK: Sidebar

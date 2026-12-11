@@ -66,6 +66,8 @@ struct VaultCommands: Commands {
             Button("SSH Keys…") { env.activeSheet = .keys }
                 .keyboardShortcut("k", modifiers: [.command, .shift])
                 .disabled(lock.isLocked)
+            Button("Monitoring") { openWindow(id: "monitoring") }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
             Divider()
             Button("Lock Vault") { lock.lock(reason: .manual) }
                 .keyboardShortcut("l", modifiers: [.command, .control])

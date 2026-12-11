@@ -1,4 +1,5 @@
 import SwiftUI
+import VaultAudit
 import VaultModels
 import VaultStore
 
@@ -8,6 +9,7 @@ struct SiteCard: View {
     let connection: Connection
     let isSelected: Bool
     let width: CGFloat
+    @Environment(AppEnvironment.self) private var env
 
     private var height: CGFloat { width * 1.28 }
     /// Small, stable tilt per server so the shelf looks hand-arranged.
@@ -19,6 +21,7 @@ struct SiteCard: View {
     var body: some View {
         VStack(spacing: 7) {
             page
+                .overlay(alignment: .topTrailing) { monitorBadge }
                 .rotationEffect(.degrees(tilt))
                 .padding(.top, 6)
             VStack(spacing: 1) {
@@ -49,6 +52,20 @@ struct SiteCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(connection.name), \(connection.address)\(connection.isProduction ? ", production" : "")")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// Worst status of this server's monitored sites (nothing when none are monitored).
+    @ViewBuilder
+    private var monitorBadge: some View {
+        if let status = env.monitor.status(ofConnection: connection.id) {
+            Circle()
+                .fill(StatusDot.color(status))
+                .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                .frame(width: max(10, width * 0.11), height: max(10, width * 0.11))
+                .shadow(color: .black.opacity(0.4), radius: 1, y: 1)
+                .offset(x: 4, y: -4)
+                .help(AuditView.title(status))
+        }
     }
 
     private var accent: Color { connection.color.color ?? Color(white: 0.45) }

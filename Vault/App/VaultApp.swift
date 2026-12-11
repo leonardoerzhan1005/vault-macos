@@ -6,6 +6,7 @@ struct VaultApp: App {
     @State private var env = AppEnvironment.live()
     /// Warns about unsaved editor documents on quit.
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @AppStorage(MonitorSettings.menuBarKey) private var showsMenuBarIcon = true
 
     var body: some Scene {
         WindowGroup("Vault", id: "main") {
@@ -27,6 +28,20 @@ struct VaultApp: App {
         }
         .modelContainer(env.modelContainer)
         .defaultSize(width: 980, height: 620)
+
+        Window("Monitoring", id: "monitoring") {
+            MonitoringView()
+                .environment(env)
+                .environment(env.lock)
+        }
+        .defaultSize(width: 640, height: 520)
+
+        MenuBarExtra(isInserted: $showsMenuBarIcon) {
+            MonitoringMenu()
+                .environment(env)
+        } label: {
+            MonitoringMenuIcon(status: env.monitor.overallStatus)
+        }
 
         Settings {
             SettingsView()
