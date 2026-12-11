@@ -548,7 +548,7 @@ final class SessionModel {
         let command = AuditScript.command
         let audit = audit
         Task {
-            await audit.run { try await session.execute(command) }
+            await audit.run(sshHost: target.endpoint.host) { try await session.execute(command) }
             // Keep watching the sites it found (notifications when one goes down).
             env?.monitor.adopt(monitoredSites(audit.targets.values))
         }

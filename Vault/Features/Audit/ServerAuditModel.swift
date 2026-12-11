@@ -60,14 +60,19 @@ final class ServerAuditModel {
     }
 
     /// `execute` runs `AuditScript.command` on the server and returns its output.
-    func run(_ execute: @escaping @Sendable () async throws -> String) async {
+    /// `sshHost` (as typed in the connection) also counts as this server's address when
+    /// checking where domains point.
+    func run(sshHost: String? = nil, _ execute: @escaping @Sendable () async throws -> String) async {
         guard !isRunning else { return }
         phase = .running("Reading the server…")
         cancelled = false
         checks = [:]
         do {
             let output = try await withDeadline(execute)
-            let report = AuditReport(output: output)
+            var report = AuditReport(output: output)
+            if let sshHost, !sshHost.isEmpty {
+                report.addresses.formUnion(await SiteProbe.resolve(sshHost))
+            }
             self.report = report
             rebuild()
             phase = .running("Checking sites from this Mac…")

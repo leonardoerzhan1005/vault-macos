@@ -4,7 +4,17 @@ import Foundation
 // missing tools give empty results.
 
 public struct WebSite: Sendable, Hashable, Identifiable {
-    public enum Server: String, Sendable { case nginx, apache }
+    public enum Server: String, Sendable {
+        case nginx, apache, caddy, traefik
+        public var displayName: String {
+            switch self {
+            case .nginx: "nginx"
+            case .apache: "Apache"
+            case .caddy: "Caddy"
+            case .traefik: "Traefik"
+            }
+        }
+    }
     public var server: Server
     /// server_name / ServerName + aliases; "_" and empty names dropped.
     public var names: [String]

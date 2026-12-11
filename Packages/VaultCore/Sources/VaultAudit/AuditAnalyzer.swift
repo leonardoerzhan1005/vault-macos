@@ -16,8 +16,10 @@ public enum AuditAnalyzer {
 
     public static func site(_ site: WebSite, in report: AuditReport, check: SiteCheck?, now: Date = Date()) -> AuditItem {
         var notes: [AuditNote] = []
-        let serverName = site.server == .nginx ? "nginx" : "Apache"
-        if let unit = report.webServerUnit(site.server) {
+        let serverName = site.server.displayName
+        if report.webServerUnit(site.server) == nil, let proxy = report.proxyContainer(site.server) {
+            notes += containerBootNotes(proxy, report: report, prefix: "\(serverName) (container “\(proxy.name)”)")
+        } else if let unit = report.webServerUnit(site.server) {
             if !report.isRunning(unit) && !report.runningUnits.isEmpty {
                 notes.append(AuditNote(.problem, "\(serverName) is not running (\(unit))."))
             }
@@ -42,6 +44,23 @@ public enum AuditAnalyzer {
 
     /// proxy_pass http://127.0.0.1:3000 → who listens on 3000, and will it come back?
     static func backendNotes(_ target: String, in report: AuditReport) -> [AuditNote] {
+        // Traefik / caddy-docker-proxy labels: the container itself is the backend.
+        if target.hasPrefix("container:") {
+            let name = String(target.dropFirst("container:".count).split(separator: ":").first ?? "")
+            guard let container = report.container(named: name) else {
+                return [AuditNote(.unknown, "Backend container “\(name)” not found.")]
+            }
+            return containerBootNotes(container, report: report, prefix: "Backend is container “\(container.name)”")
+        }
+        // "http://app:3000" in a Docker setup: a container on the Docker network, not a host port.
+        if let host = host(of: target), !isLocal(host) {
+            if let container = report.container(named: host) {
+                return containerBootNotes(container, report: report, prefix: "Backend “\(host)” is container “\(container.name)”")
+            }
+            if !host.allSatisfy({ $0.isNumber || $0 == "." }) {
+                return [AuditNote(.unknown, "Backend \(target) (an upstream or another host; not checked).")]
+            }
+        }
         guard let port = port(of: target) else {
             return target.hasPrefix("unix:") ? [] : [AuditNote(.unknown, "Backend \(target) (an upstream; not checked).")]
         }
@@ -53,6 +72,21 @@ public enum AuditAnalyzer {
             return [AuditNote(.problem, "Nothing listens on port \(port), so the site’s backend (\(target)) is down.")]
         }
         return processBootNotes(listener, report: report, role: "Backend on port \(port)")
+    }
+
+    /// "http://127.0.0.1:3000/x" → "127.0.0.1"; nil for unix sockets.
+    static func host(of target: String) -> String? {
+        if target.hasPrefix("unix:") { return nil }
+        var rest = Substring(target)
+        if let scheme = rest.range(of: "://") { rest = rest[scheme.upperBound...] }
+        if let slash = rest.firstIndex(of: "/") { rest = rest[..<slash] }
+        if rest.hasPrefix("[") { return rest.firstIndex(of: "]").map { String(rest[rest.index(after: rest.startIndex)..<$0]) } }
+        if let colon = rest.lastIndex(of: ":") { rest = rest[..<colon] }
+        return rest.isEmpty ? nil : String(rest)
+    }
+
+    static func isLocal(_ host: String) -> Bool {
+        host == "localhost" || host.hasPrefix("127.") || host == "0.0.0.0" || host == "::1" || host == "::"
     }
 
     static func port(of target: String) -> Int? {
@@ -101,10 +135,29 @@ public enum AuditAnalyzer {
             default: notes.append(AuditNote(.ok, "\(check.url) answers HTTP \(status)."))
             }
         }
+        notes += dnsNotes(check, report: report)
         if ssl || check.url.hasPrefix("https") {
             notes += certificateNotes(check, report: report, now: now)
         }
         return notes
+    }
+
+    /// Does the domain point at this server?
+    public static func dnsNotes(_ check: SiteCheck, report: AuditReport) -> [AuditNote] {
+        guard !check.addresses.isEmpty else { return [] }
+        let domain = check.url.components(separatedBy: "://").last?.split(separator: ":").first.map(String.init) ?? check.url
+        let points = check.addresses.prefix(3).joined(separator: ", ")
+        if report.addresses.isEmpty {
+            return [AuditNote(.unknown, "\(domain) points to \(points); Vault couldn’t read this server’s addresses to compare.")]
+        }
+        if check.addresses.contains(where: { report.addresses.contains($0.lowercased()) }) {
+            return [AuditNote(.ok, "\(domain) points to this server (\(points)).")]
+        }
+        let mine = report.addresses.sorted().prefix(3).joined(separator: ", ")
+        if let server = check.serverHeader?.lowercased(), server.contains("cloudflare") {
+            return [AuditNote(.unknown, "\(domain) goes through Cloudflare (\(points)), so its address can’t be compared with this server (\(mine)). Check in Cloudflare that it forwards to this server.")]
+        }
+        return [AuditNote(.warning, "\(domain) points to \(points), not to this server (\(mine)). Visitors reach another server or a proxy/CDN; the checks above are about that server, not this one.")]
     }
 
     public static func certificateNotes(_ check: SiteCheck, report: AuditReport, now: Date) -> [AuditNote] {

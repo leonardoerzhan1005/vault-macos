@@ -8,7 +8,8 @@ public enum AuditScript {
 
     /// Sections in the order they are printed.
     public enum Section: String, CaseIterable, Sendable {
-        case system, user, listeners, processes, nginx, apache, docker, dockerRestart
+        case system, user, addresses, listeners, processes, nginx, apache, caddy, proxyLabels, traefikFiles
+        case docker, dockerRestart
         case unitsEnabled, unitsRunning, timers, cron, fstab, mounts, firewall, certificates
     }
 
@@ -17,6 +18,7 @@ public enum AuditScript {
     S() { echo "@@vault:$1"; }
     S system; uname -sr; grep '^PRETTY_NAME=' /etc/os-release 2>/dev/null; uptime
     S user; id -u
+    S addresses; { $T ip -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1; $T hostname -I 2>/dev/null | tr ' ' '\n'; } | head -c 20000
     S listeners; $T ss -tlnpH 2>/dev/null || $T netstat -tlnp 2>/dev/null
     S processes; { $T ps -eo pid=,unit=,user=,comm= 2>/dev/null || $T ps -eo pid=,user=,comm=; } | head -c 1000000
     S nginx
@@ -28,6 +30,25 @@ public enum AuditScript {
     S apache
     for c in apache2ctl apachectl httpd; do
       if command -v $c >/dev/null 2>&1; then $T $c -S 2>&1 | head -c 500000; break; fi
+    done
+    S caddy
+    for f in /etc/caddy/Caddyfile /etc/caddy/conf.d/* /etc/caddy/sites-enabled/*; do
+      [ -r "$f" ] && [ -f "$f" ] && { echo "# configuration file $f:"; $T cat "$f" | head -c 500000; echo; }
+    done
+    if command -v docker >/dev/null 2>&1; then
+      for c in $($T docker ps --format '{{.Names}} {{.Image}}' 2>/dev/null | awk 'tolower($2) ~ /caddy/ && tolower($2) !~ /docker-proxy/ {print $1}'); do
+        echo "# configuration file docker:$c:/etc/caddy/Caddyfile:"; $T docker exec "$c" cat /etc/caddy/Caddyfile 2>/dev/null | head -c 500000; echo
+      done
+    fi
+    S proxyLabels
+    if command -v docker >/dev/null 2>&1; then
+      ids=$($T docker ps -aq 2>/dev/null)
+      [ -n "$ids" ] && $T docker inspect --format '{{range $k, $v := .Config.Labels}}{{$.Name}}	{{$k}}={{$v}}{{println}}{{end}}' $ids 2>/dev/null \
+        | grep -E '	(traefik\.http\.routers\.[^=]+\.(rule|tls|tls\.certresolver|entrypoints)|traefik\.http\.services\.[^=]+\.loadbalancer\.server\.port|caddy(_[0-9]+)?|caddy(_[0-9]+)?\.reverse_proxy)=' | head -c 500000
+    fi
+    S traefikFiles
+    for d in /etc/traefik /opt/traefik; do
+      [ -d "$d" ] && $T grep -rhE '(rule|Rule)[" ]*[:=]' "$d" 2>/dev/null | grep 'Host' | head -c 200000
     done
     S docker
     if command -v docker >/dev/null 2>&1; then

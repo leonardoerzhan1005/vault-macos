@@ -23,6 +23,10 @@ public struct SiteCheck: Sendable, Hashable {
     public var certificateExpiry: Date?
     public var certificateIssuer: String?
     public var certificateError: String?
+    /// Where the domain points (as resolved on this Mac).
+    public var addresses: [String] = []
+    /// The HTTP "Server:" header ("cloudflare", "nginx").
+    public var serverHeader: String?
     public init(url: String, httpStatus: Int? = nil, error: String? = nil, certificateExpiry: Date? = nil,
                 certificateIssuer: String? = nil, certificateError: String? = nil) {
         self.url = url
@@ -46,6 +50,8 @@ public struct AuditItem: Sendable, Identifiable {
 public struct AuditReport: Sendable {
     public var system: String
     public var isRoot: Bool
+    /// The server's own IPs (from the server, plus what the SSH host resolves to on the Mac).
+    public var addresses: Set<String>
     public var sites: [WebSite]
     public var containers: [Container]
     public var dockerError: String?
@@ -70,6 +76,11 @@ public struct AuditReport: Sendable {
         isRoot = text(.user).trimmingCharacters(in: .whitespacesAndNewlines) == "0"
         var sites = AuditParsers.nginxSites(text(.nginx))
         sites += AuditParsers.apacheSites(text(.apache))
+        sites += AuditParsers.caddySites(text(.caddy))
+        sites += AuditParsers.labelSites(text(.proxyLabels))
+        let labelled = Set(sites.flatMap(\.names))
+        sites += AuditParsers.traefikFileSites(text(.traefikFiles)).filter { !$0.names.contains(where: labelled.contains) }
+        addresses = AuditParsers.addresses(text(.addresses))
         self.sites = sites
         let docker = AuditParsers.containers(text(.docker), restart: text(.dockerRestart))
         containers = docker.containers
@@ -97,7 +108,12 @@ public struct AuditReport: Sendable {
 
     /// systemd unit of the web server (apache is apache2 on Debian, httpd on Red Hat).
     public func webServerUnit(_ server: WebSite.Server) -> String? {
-        let candidates = server == .nginx ? ["nginx.service", "openresty.service"] : ["apache2.service", "httpd.service"]
+        let candidates = switch server {
+        case .nginx: ["nginx.service", "openresty.service"]
+        case .apache: ["apache2.service", "httpd.service"]
+        case .caddy: ["caddy.service"]
+        case .traefik: ["traefik.service"]
+        }
         return candidates.first { unitFiles[$0] != nil || runningUnits.contains($0) }
     }
 
@@ -139,6 +155,18 @@ public struct AuditReport: Sendable {
                 && !mount.target.hasPrefix("/var/lib/docker") && !mount.target.hasPrefix("/snap")
                 && !mount.target.hasPrefix("/run") && !fstab.contains(mount.source)
         }
+    }
+
+    /// The Caddy / Traefik container, when the proxy runs in Docker.
+    public func proxyContainer(_ server: WebSite.Server) -> Container? {
+        containers.first { $0.image.lowercased().contains(server.rawValue) && !$0.image.lowercased().contains("docker-proxy") }
+            ?? containers.first { $0.image.lowercased().contains(server.rawValue) }
+    }
+
+    /// "app", "shop-app-1", "shop_app_1" for a Docker network name like "app".
+    public func container(named name: String) -> Container? {
+        containers.first { $0.name == name }
+            ?? containers.first { $0.name.hasSuffix("-\(name)-1") || $0.name.hasSuffix("_\(name)_1") }
     }
 
     public func container(publishing port: Int) -> Container? {

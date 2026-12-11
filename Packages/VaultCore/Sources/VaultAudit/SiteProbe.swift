@@ -7,6 +7,36 @@ import Security
 /// expiry date and whether macOS trusts it.
 public enum SiteProbe {
     public static func check(host: String, port: Int, tls: Bool, timeout: TimeInterval = 8) async -> SiteCheck {
+        async let addresses = resolve(host)
+        var result = await connect(host: host, port: port, tls: tls, timeout: timeout)
+        result.addresses = await addresses
+        return result
+    }
+
+    /// IP addresses a name resolves to on this Mac (numeric strings; empty if it doesn't).
+    public static func resolve(_ host: String) async -> [String] {
+        await Task.detached(priority: .utility) { () -> [String] in
+            var hints = addrinfo()
+            hints.ai_socktype = SOCK_STREAM
+            var list: UnsafeMutablePointer<addrinfo>?
+            guard getaddrinfo(host, nil, &hints, &list) == 0, let first = list else { return [] }
+            defer { freeaddrinfo(first) }
+            var found: [String] = []
+            var cursor: UnsafeMutablePointer<addrinfo>? = first
+            while let entry = cursor {
+                var buffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                if getnameinfo(entry.pointee.ai_addr, entry.pointee.ai_addrlen, &buffer, socklen_t(buffer.count),
+                               nil, 0, NI_NUMERICHOST) == 0 {
+                    let address = String(cString: buffer).lowercased()
+                    if !found.contains(address) { found.append(address) }
+                }
+                cursor = entry.pointee.ai_next
+            }
+            return found
+        }.value
+    }
+
+    private static func connect(host: String, port: Int, tls: Bool, timeout: TimeInterval) async -> SiteCheck {
         let defaultPort = tls ? 443 : 80
         let url = "\(tls ? "https" : "http")://\(host)\(port == defaultPort ? "" : ":\(port)")"
         guard let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: port)), !host.isEmpty else {
@@ -38,7 +68,7 @@ public enum SiteProbe {
                     })
                     connection.receive(minimumIncompleteLength: 12, maximumLength: 4096) { data, _, _, error in
                         if let data, let status = Self.status(fromResponse: data) {
-                            state.finish(status: status)
+                            state.finish(status: status, server: Self.header("server", in: data))
                         } else {
                             state.finish(error: error?.localizedDescription ?? "no HTTP answer")
                         }
@@ -65,6 +95,19 @@ public enum SiteProbe {
               text.hasPrefix("HTTP/") else { return nil }
         let parts = text.split(separator: " ")
         return parts.count >= 2 ? Int(parts[1]) : nil
+    }
+
+    /// Value of a response header ("Server: cloudflare" → "cloudflare").
+    static func header(_ name: String, in data: Data) -> String? {
+        guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else { return nil }
+        for line in text.components(separatedBy: "\r\n").dropFirst() {
+            if line.isEmpty { break }
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            if line[..<colon].lowercased() == name.lowercased() {
+                return line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return nil
     }
 
     private static func describe(_ error: NWError) -> String {
@@ -120,7 +163,12 @@ private final class ProbeState: @unchecked Sendable {
         }
     }
 
-    func finish(status: Int) { complete { $0.httpStatus = status } }
+    func finish(status: Int, server: String?) {
+        complete {
+            $0.httpStatus = status
+            $0.serverHeader = server
+        }
+    }
 
     func finish(error: String) { complete { $0.error = error } }
 

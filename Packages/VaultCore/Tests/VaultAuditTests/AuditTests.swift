@@ -54,6 +54,10 @@ enum Fixture {
     }
     stream { server { listen 5432; proxy_pass db:5432; } }
     @@vault:apache
+    @@vault:caddy
+    @@vault:proxyLabels
+    @@vault:traefikFiles
+    @@vault:addresses
     @@vault:docker
     web	nginx:alpine	running	Up 3 days	0.0.0.0:8080->80/tcp, :::8080->80/tcp	site
     worker	app:latest	running	Up 3 days		site
