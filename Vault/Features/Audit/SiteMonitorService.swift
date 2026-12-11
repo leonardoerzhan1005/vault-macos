@@ -75,11 +75,10 @@ final class SiteMonitorService {
         for service: SiteMonitorService
     ) -> @Sendable (@escaping NSBackgroundActivityScheduler.CompletionHandler) -> Void {
         { [weak service] completion in
-            nonisolated(unsafe) let done = completion
-            guard let service else { return done(.finished) }
+            guard let service else { return completion(.finished) }
             Task { @MainActor in
                 await service.checkAll()
-                done(.finished)
+                completion(.finished)
             }
         }
     }

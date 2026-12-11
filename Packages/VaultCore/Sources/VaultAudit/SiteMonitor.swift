@@ -65,6 +65,13 @@ public struct MonitorAlert: Sendable, Hashable {
     public var siteID: String
     public var title: String
     public var body: String
+
+    public init(kind: Kind, siteID: String, title: String, body: String) {
+        self.kind = kind
+        self.siteID = siteID
+        self.title = title
+        self.body = body
+    }
 }
 
 public enum SiteMonitor {
