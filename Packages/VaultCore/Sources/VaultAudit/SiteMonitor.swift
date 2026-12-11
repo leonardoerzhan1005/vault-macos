@@ -61,16 +61,33 @@ public struct MonitorAlert: Sendable, Hashable {
         case down, recovered, certificateExpired, certificateExpiring, certificateUntrusted
     }
 
+    /// info: no sound; warning: normal sound; danger: siren and a red window.
+    public enum Severity: Int, Sendable, Comparable, CaseIterable {
+        case info, warning, danger
+        public static func < (a: Severity, b: Severity) -> Bool { a.rawValue < b.rawValue }
+    }
+
     public var kind: Kind
+    public var severity: Severity
     public var siteID: String
     public var title: String
     public var body: String
 
-    public init(kind: Kind, siteID: String, title: String, body: String) {
+    public init(kind: Kind, severity: Severity? = nil, siteID: String, title: String, body: String) {
         self.kind = kind
+        self.severity = severity ?? Self.defaultSeverity(kind)
         self.siteID = siteID
         self.title = title
         self.body = body
+    }
+
+    public static func defaultSeverity(_ kind: Kind) -> Severity {
+        switch kind {
+        case .down, .certificateExpired: .danger
+        case .certificateUntrusted: .warning
+        case .certificateExpiring: .warning
+        case .recovered: .info
+        }
     }
 }
 
@@ -145,8 +162,10 @@ public enum SiteMonitor {
                     title: "SSL certificate of \(site.host) has expired",
                     body: "It expired on \(date). Browsers now show a security warning. Renew it (for example: certbot renew)."))
             } else {
+                // 30/14 days: a heads-up; under 7: warning; 3 days or less: danger.
+                let severity: MonitorAlert.Severity = days <= 3 ? .danger : (days < AuditAnalyzer.expiringNowDays ? .warning : .info)
                 alerts.append(MonitorAlert(
-                    kind: .certificateExpiring, siteID: site.id,
+                    kind: .certificateExpiring, severity: severity, siteID: site.id,
                     title: "SSL certificate of \(site.host) expires in \(days) \(days == 1 ? "day" : "days")",
                     body: "Valid until \(date). Renew it before then, or check that automatic renewal works."))
             }

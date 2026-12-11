@@ -10,6 +10,9 @@ struct MonitorSettingsView: View {
     @AppStorage(MonitorSettings.intervalMinutesKey) private var interval = MonitorSettings.defaultInterval
     @AppStorage(MonitorSettings.addFromAuditKey) private var addFromAudit = true
     @AppStorage(MonitorSettings.menuBarKey) private var menuBarIcon = true
+    @AppStorage(AlertSettings.sirenKey) private var siren = true
+    @AppStorage(AlertSettings.repeatKey) private var repeatSiren = true
+    @AppStorage(AlertSettings.windowKey) private var dangerWindow = true
     @Environment(\.openWindow) private var openWindow
     @State private var authorization: UNAuthorizationStatus?
 
@@ -39,6 +42,36 @@ struct MonitorSettingsView: View {
                 notificationStatus
             } footer: {
                 Text("Sites are checked from this Mac while Vault is running, also when it’s locked or has no windows open.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section {
+                LabeledContent("Levels") {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label("Info, silent: site is back up, certificate ends in 30 or 14 days", systemImage: "info.circle")
+                        Label("Warning, normal sound: certificate under 7 days or not trusted", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
+                        Label("Danger, siren: site down, certificate expired or 3 days left, disk over 90%, out of memory", systemImage: "exclamationmark.octagon.fill")
+                            .foregroundStyle(.red)
+                    }
+                    .font(.caption)
+                }
+                Toggle("Siren for danger alerts", isOn: $siren)
+                Toggle("Keep sounding until I acknowledge (up to 3 minutes)", isOn: $repeatSiren)
+                    .disabled(!siren)
+                Toggle("Show a red window on top of everything", isOn: $dangerWindow)
+                HStack {
+                    if let until = DangerAlertCenter.shared.snoozedUntil {
+                        Text("Muted until \(until.formatted(date: .omitted, time: .shortened))").foregroundStyle(.secondary)
+                        Button("Unmute") { DangerAlertCenter.shared.unsnooze() }
+                    }
+                    Spacer()
+                    Button("Test Danger Alert") { Task { await env.monitor.sendTestDanger() } }
+                }
+            } header: {
+                Text("Danger alerts")
+            } footer: {
+                Text("Plays at the Mac’s current volume. In Do Not Disturb or a Focus, macOS may silence the notification itself; the red window and siren still play while Vault runs.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 

@@ -192,6 +192,10 @@ struct MonitoringMenu: View {
                 }
             }
         }
+        if !DangerAlertCenter.shared.active.isEmpty {
+            Divider()
+            Button("Acknowledge Danger Alerts") { DangerAlertCenter.shared.acknowledge() }
+        }
         Divider()
         Button("Open Monitoring…") {
             openWindow(id: "monitoring")
@@ -215,8 +219,9 @@ struct MonitoringMenu: View {
 
 struct MonitoringMenuIcon: View {
     let status: AuditStatus
+    var danger = false
 
     var body: some View {
-        Image(systemName: status >= .warning ? "bell.badge.fill" : "bell")
+        Image(systemName: danger ? "exclamationmark.octagon.fill" : (status >= .warning ? "bell.badge.fill" : "bell"))
     }
 }

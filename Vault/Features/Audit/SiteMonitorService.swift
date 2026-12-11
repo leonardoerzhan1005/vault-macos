@@ -176,7 +176,7 @@ final class SiteMonitorService {
         if let disk = stats.fullestDisk, ServerStats.diskStatus(disk) == .problem {
             if !snapshot.alertedDisk {
                 snapshot.alertedDisk = true
-                alerts.append(MonitorAlert(kind: .down, siteID: "load|\(connectionID)|disk",
+                alerts.append(MonitorAlert(kind: .down, severity: .danger, siteID: "load|\(connectionID)|disk",
                                            title: "Disk almost full on \(server)",
                                            body: "\(disk.mount) is \(Int(disk.fraction * 100))% full. Sites and databases fail when it reaches 100%."))
             }
@@ -186,7 +186,7 @@ final class SiteMonitorService {
         if stats.memoryStatus == .problem && stats.swapStatus != .ok {
             if !snapshot.alertedMemory {
                 snapshot.alertedMemory = true
-                alerts.append(MonitorAlert(kind: .down, siteID: "load|\(connectionID)|memory",
+                alerts.append(MonitorAlert(kind: .down, severity: .danger, siteID: "load|\(connectionID)|memory",
                                            title: "\(server) is running out of memory",
                                            body: "RAM \(Int(stats.memoryUsedFraction * 100))% used and swapping. Processes may be killed."))
             }
@@ -250,18 +250,43 @@ final class SiteMonitorService {
     }
 
     func sendTestNotification() async {
-        await post(MonitorAlert(kind: .down, siteID: "test",
+        await post(MonitorAlert(kind: .down, severity: .warning, siteID: "test",
                                 title: "Vault site monitoring works",
                                 body: "This is how Vault tells you that a site is down or its SSL certificate expires."))
     }
 
+    /// Danger alert with siren and red window, as the real thing would look.
+    func sendTestDanger() async {
+        await post(MonitorAlert(kind: .down, severity: .danger, siteID: "test-danger",
+                                title: "TEST: example.com is down",
+                                body: "This is a test of Vault’s danger alert. Press Acknowledge to silence it."))
+    }
+
     private func post(_ alert: MonitorAlert) async {
+        if alert.severity == .danger {
+            DangerAlertCenter.shared.raise(title: alert.title, body: alert.body)
+        }
         let center = UNUserNotificationCenter.current()
         guard (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true else { return }
         let content = UNMutableNotificationContent()
-        content.title = alert.title
+        content.title = alert.severity == .danger ? "⚠️ \(alert.title)" : alert.title
         content.body = alert.body
-        content.sound = alert.kind == .recovered ? nil : .default
+        content.userInfo = ["severity": alert.severity.rawValue]
+        switch alert.severity {
+        case .info:
+            content.sound = nil
+            content.interruptionLevel = .passive
+        case .warning:
+            content.sound = .default
+            content.interruptionLevel = .active
+        case .danger:
+            SirenSound.install()
+            let siren = UserDefaults.standard.object(forKey: AlertSettings.sirenKey) as? Bool ?? true
+            content.sound = siren && !DangerAlertCenter.shared.isSnoozed
+                ? UNNotificationSound(named: UNNotificationSoundName(rawValue: AlertSettings.sirenFileName)) : .default
+            // Breaks through Focus once the time-sensitive capability is enabled for Vault.
+            content.interruptionLevel = .timeSensitive
+        }
         content.threadIdentifier = alert.siteID
         // One per site and kind: a newer one replaces the older.
         let request = UNNotificationRequest(identifier: "monitor|\(alert.siteID)|\(alert.kind.rawValue)",

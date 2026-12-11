@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Observation
 import UserNotifications
+import VaultAudit
 import VaultModels
 import VaultSyntax
 
@@ -169,12 +170,15 @@ final class EditorRegistry {
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
+        SirenSound.install()
     }
 
-    /// Show site-down / certificate alerts even while Vault is the frontmost app.
+    /// Show site-down / certificate alerts even while Vault is the frontmost app. Danger
+    /// alerts already sound in the red window, so their banner stays quiet here.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        let severity = notification.request.content.userInfo["severity"] as? Int
+        return severity == MonitorAlert.Severity.danger.rawValue ? [.banner, .list] : [.banner, .list, .sound]
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

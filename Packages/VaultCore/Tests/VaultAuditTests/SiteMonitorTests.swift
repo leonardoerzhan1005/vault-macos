@@ -18,6 +18,7 @@ import Testing
         let second = SiteMonitor.update(&record, site: site, with: fail, now: now)
         #expect(second.map(\.kind) == [.down])
         #expect(second[0].body.contains("connection refused"))
+        #expect(second[0].severity == .danger)
         #expect(SiteMonitor.update(&record, site: site, with: fail, now: now).isEmpty)
         #expect(record.status(now: now) == .problem)
         #expect(SiteMonitor.update(&record, site: site, with: ok(), now: now).map(\.kind) == [.recovered])
@@ -38,8 +39,10 @@ import Testing
         let six = SiteMonitor.update(&record, site: site, with: ok(expiresIn: 6), now: now)
         #expect(six.map(\.kind) == [.certificateExpiring])
         #expect(six[0].title.contains("6 days"))
+        #expect(six[0].severity == .warning)
         let expired = SiteMonitor.update(&record, site: site, with: ok(expiresIn: -2), now: now)
         #expect(expired.map(\.kind) == [.certificateExpired])
+        #expect(expired[0].severity == .danger)
         #expect(record.status(now: now) == .problem)
         // Renewed: quiet, and a later expiry warns again.
         #expect(SiteMonitor.update(&record, site: site, with: ok(expiresIn: 89), now: now).isEmpty)

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftData
 import SwiftUI
 
@@ -40,7 +41,7 @@ struct VaultApp: App {
             MonitoringMenu()
                 .environment(env)
         } label: {
-            MonitoringMenuIcon(status: env.monitor.overallStatus)
+            MonitoringMenuIcon(status: env.monitor.overallStatus, danger: !DangerAlertCenter.shared.active.isEmpty)
         }
 
         Settings {
@@ -54,6 +55,7 @@ struct VaultApp: App {
 /// Shows the lock screen until the vault is unlocked.
 struct RootView: View {
     @Environment(LockController.self) private var lock
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Group {
@@ -64,5 +66,12 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.15), value: lock.isLocked)
+        .onAppear {
+            let openWindow = openWindow
+            DangerAlertCenter.shared.openMonitoring = {
+                openWindow(id: "monitoring")
+                NSApp.activate()
+            }
+        }
     }
 }
