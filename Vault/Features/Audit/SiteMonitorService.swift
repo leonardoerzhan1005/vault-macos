@@ -25,7 +25,10 @@ enum MonitorSettings {
 final class SiteMonitorService {
     private(set) var sites: [MonitoredSite] = []
     private(set) var records: [String: MonitorRecord] = [:]
-    private(set) var isChecking = false
+    /// True while any site or server check runs.
+    var isChecking: Bool { !sitesInFlight.isEmpty || !serversInFlight.isEmpty }
+    private var sitesInFlight = InFlight<String>()
+    var serversInFlight = InFlight<UUID>()
     /// Last load seen for each server (from an open "Load" view), by connection id.
     var loads: [UUID: LoadSnapshot] = [:]
     /// Servers checked every hour with the monitoring key.
@@ -292,14 +295,11 @@ final class SiteMonitorService {
         } else {
             snapshot.alertedMemory = false
         }
-        loads[connectionID] = snapshot
         // Don't rewrite the file every 5 s: once a minute is plenty.
-        if previous.map({ snapshot.date.timeIntervalSince($0.savedAt ?? .distantPast) > 60 }) ?? true {
-            loads[connectionID]?.savedAt = snapshot.date
-            save()
-        } else {
-            loads[connectionID]?.savedAt = previous?.savedAt
-        }
+        let due = previous.map { snapshot.date.timeIntervalSince($0.savedAt ?? .distantPast) > 60 } ?? true
+        snapshot.savedAt = due ? snapshot.date : previous?.savedAt
+        loads[connectionID] = snapshot   // one change per sample for the views
+        if due { save() }
         Task { for alert in alerts { await post(alert) } }
     }
 
@@ -311,10 +311,12 @@ final class SiteMonitorService {
         lastRun = Date()
     }
 
-    private func check(_ targets: [MonitoredSite]) async {
+    private func check(_ requested: [MonitoredSite]) async {
+        // Skip sites another run is checking right now (it would count a failure twice).
+        let ids = sitesInFlight.claim(requested.map(\.id))
+        let targets = requested.filter { ids.contains($0.id) }
         guard !targets.isEmpty else { return }
-        isChecking = true
-        defer { isChecking = false }
+        defer { sitesInFlight.release(ids) }
         var alerts: [MonitorAlert] = []
         // At most 8 connections at a time.
         await withTaskGroup(of: (MonitoredSite, SiteCheck).self) { group in

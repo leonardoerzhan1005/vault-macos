@@ -24,16 +24,12 @@ final class ServerLoadModel {
         isRunning = true
         task = Task { [weak self] in
             while !Task.isCancelled {
-                do {
-                    let output = try await execute()
-                    let stats = ServerStats(output: output)
-                    guard let self else { return }
-                    self.apply(stats)
-                    report(stats)
-                } catch {
-                    guard let self else { return }
-                    self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                }
+                let result: Result<ServerStats, Error>
+                do { result = .success(ServerStats(output: try await execute())) } catch { result = .failure(error) }
+                // A stopped poll must not overwrite the view after stop().
+                if Task.isCancelled { return }
+                // Only touch self briefly: the model isn't kept alive while sleeping.
+                guard self?.handle(result, report: report) == true else { return }
                 try? await Task.sleep(for: Self.interval)
             }
         }
@@ -43,6 +39,17 @@ final class ServerLoadModel {
         task?.cancel()
         task = nil
         isRunning = false
+    }
+
+    private func handle(_ result: Result<ServerStats, Error>, report: @MainActor (ServerStats) -> Void) -> Bool {
+        switch result {
+        case .success(let stats):
+            apply(stats)
+            report(stats)
+        case .failure(let error):
+            self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+        return true
     }
 
     private func apply(_ stats: ServerStats) {

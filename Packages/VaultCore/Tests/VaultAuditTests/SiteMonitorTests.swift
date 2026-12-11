@@ -68,3 +68,41 @@ import Testing
         #expect(SiteMonitor.certificateLevel(daysLeft: -1) == 6)
     }
 }
+
+struct InFlightTests {
+    @Test func busyKeysAreSkippedUntilReleased() {
+        var flight = InFlight<String>()
+        #expect(flight.claim(["a", "b"]) == ["a", "b"])
+        // A second trigger while a and b run only gets c.
+        #expect(flight.claim(["b", "c", "a"]) == ["c"])
+        flight.release(["a", "b"])
+        #expect(flight.claim(["a"]) == ["a"])
+        flight.release(["a", "c"])
+        #expect(flight.isEmpty)
+    }
+
+    @Test func overlappingRunsCountAFailureOnce() async {
+        // Two triggers at the same moment, as the timer and "Check Now" can be.
+        let monitor = await OverlapHarness()
+        async let first: Void = monitor.run(["shop"])
+        async let second: Void = monitor.run(["shop"])
+        _ = await (first, second)
+        let checks = await monitor.checks
+        #expect(checks == ["shop"])
+    }
+}
+
+@MainActor
+private final class OverlapHarness {
+    var flight = InFlight<String>()
+    var checks: [String] = []
+
+    func run(_ ids: [String]) async {
+        let claimed = flight.claim(ids)
+        defer { flight.release(claimed) }
+        for id in claimed {
+            try? await Task.sleep(for: .milliseconds(50))
+            checks.append(id)
+        }
+    }
+}

@@ -45,10 +45,16 @@ final class ServerAuditModel {
             let work = Task {
                 do { race.finish(.success(try await execute())) } catch { race.finish(.failure(error)) }
             }
-            Task {
+            let timer = Task {
                 try? await Task.sleep(for: Self.deadline)
-                work.cancel()
+                if Task.isCancelled { return }
                 race.finish(.failure(AuditStopped(reason: "The server didn’t answer within 90 seconds.")))
+            }
+            // Whoever wins, stop the others: no audit keeps running after Stop, and no
+            // 90-second timer outlives a finished audit.
+            race.onFinish {
+                work.cancel()
+                timer.cancel()
             }
         }
     }
@@ -139,6 +145,17 @@ private final class AuditRace: @unchecked Sendable {
     private var continuation: CheckedContinuation<String, Error>?
     private var finished = false
     private var early: Result<String, Error>?
+    private var cleanup: (@Sendable () -> Void)?
+    private var cleanedUp = false
+
+    func onFinish(_ action: @escaping @Sendable () -> Void) {
+        let runNow: Bool = lock.withLock {
+            if finished { return true }
+            cleanup = action
+            return false
+        }
+        if runNow { action() }
+    }
 
     func begin(_ continuation: CheckedContinuation<String, Error>) {
         let result: Result<String, Error>? = lock.withLock {
@@ -150,16 +167,19 @@ private final class AuditRace: @unchecked Sendable {
     }
 
     func finish(_ result: Result<String, Error>) {
-        let target: CheckedContinuation<String, Error>? = lock.withLock {
-            guard !finished else { return nil }
+        let (target, action): (CheckedContinuation<String, Error>?, (@Sendable () -> Void)?) = lock.withLock {
+            guard !finished else { return (nil, nil) }
             finished = true
+            let action = cleanup
+            cleanup = nil
             if let continuation {
                 self.continuation = nil
-                return continuation
+                return (continuation, action)
             }
             early = result
-            return nil
+            return (nil, action)
         }
         target?.resume(with: result)
+        action?()
     }
 }

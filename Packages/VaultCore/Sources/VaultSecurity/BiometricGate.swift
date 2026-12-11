@@ -8,6 +8,11 @@ public final class BiometricGate: @unchecked Sendable {
     private let lock = NSLock()
     private var context: LAContext?
     private var authenticatedAt: Date?
+    /// The prompt on screen right now: concurrent callers (two windows connecting at
+    /// once) share it instead of stacking a second Touch ID sheet.
+    private var pending: Task<AuthContext, Error>?
+    /// Bumped by invalidate(): a prompt that succeeds after a lock doesn't unlock again.
+    private var generation = 0
     public let reuseDuration: TimeInterval
 
     public init(reuseDuration: TimeInterval = 300) {
@@ -31,17 +36,32 @@ public final class BiometricGate: @unchecked Sendable {
     /// Returns a fresh context, prompting for Touch ID / password if the last one expired.
     public func authenticate(reason: String) async throws -> AuthContext {
         if let current = currentContext { return current }
-        let newContext = LAContext()
-        newContext.touchIDAuthenticationAllowableReuseDuration = reuseDuration
-        newContext.localizedCancelTitle = "Cancel"
-        let wrapped = AuthContext(newContext)
-        try await Self.evaluate(wrapped, reason: reason)
+        let task: Task<AuthContext, Error> = lock.withLock {
+            if let pending { return pending }
+            let startedIn = generation
+            let task = Task { [reuseDuration] () throws -> AuthContext in
+                let newContext = LAContext()
+                newContext.touchIDAuthenticationAllowableReuseDuration = reuseDuration
+                newContext.localizedCancelTitle = "Cancel"
+                let wrapped = AuthContext(newContext)
+                try await Self.evaluate(wrapped, reason: reason)
+                self.store(newContext, ifGeneration: startedIn)
+                return wrapped
+            }
+            pending = task
+            return task
+        }
+        defer { lock.withLock { if pending == task { pending = nil } } }
+        return try await task.value
+    }
+
+    private func store(_ newContext: LAContext, ifGeneration startedIn: Int) {
         lock.withLock {
+            guard generation == startedIn else { return }
             context?.invalidate()
             context = newContext
             authenticatedAt = Date()
         }
-        return wrapped
     }
 
     /// Always prompts, and does not extend the reuse window. Used for ssh-agent signatures,
@@ -57,6 +77,7 @@ public final class BiometricGate: @unchecked Sendable {
     /// Forget the authenticated context (auto-lock, sleep, screen lock).
     public func invalidate() {
         lock.withLock {
+            generation += 1
             context?.invalidate()
             context = nil
             authenticatedAt = nil

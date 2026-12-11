@@ -45,7 +45,8 @@ struct MonitoringView: View {
 
     private var summary: String {
         let monitor = env.monitor
-        var parts = ["\(monitor.sites.count) sites on \(monitor.groups.count) servers"]
+        let servers = Set(monitor.sites.map { $0.connectionID?.uuidString ?? $0.server }).union(monitor.servers.keys.map(\.uuidString))
+        var parts = ["\(monitor.sites.count) sites on \(servers.count) servers"]
         if monitor.downCount > 0 { parts.append("\(monitor.downCount) down") }
         if monitor.certificateIssueCount > 0 { parts.append("\(monitor.certificateIssueCount) SSL to renew") }
         if let last = monitor.lastRun { parts.append("checked \(last.formatted(date: .omitted, time: .shortened))") }

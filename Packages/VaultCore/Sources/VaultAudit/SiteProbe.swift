@@ -15,7 +15,17 @@ public enum SiteProbe {
 
     /// IP addresses a name resolves to on this Mac (numeric strings; empty if it doesn't).
     public static func resolve(_ host: String) async -> [String] {
-        await Task.detached(priority: .utility) { () -> [String] in
+        // getaddrinfo blocks (seconds, for a dead DNS server): keep it off Swift's
+        // cooperative thread pool, which has only one thread per core.
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                continuation.resume(returning: lookup(host))
+            }
+        }
+    }
+
+    private static func lookup(_ host: String) -> [String] {
+        do {
             var hints = addrinfo()
             hints.ai_socktype = SOCK_STREAM
             var list: UnsafeMutablePointer<addrinfo>?
@@ -33,7 +43,7 @@ public enum SiteProbe {
                 cursor = entry.pointee.ai_next
             }
             return found
-        }.value
+        }
     }
 
     private static func connect(host: String, port: Int, tls: Bool, timeout: TimeInterval) async -> SiteCheck {

@@ -99,7 +99,9 @@ extension SiteMonitorService {
     }
 
     func checkServer(_ id: UUID) async {
-        guard var server = servers[id], let keychain, let knownHosts else { return }
+        guard servers[id] != nil, let keychain, let knownHosts, !serversInFlight.claim([id]).isEmpty else { return }
+        defer { serversInFlight.release([id]) }
+        guard var server = servers[id] else { return }
         let endpoint = SSHEndpoint(host: server.host, port: server.port, username: server.username)
         var alerts: [MonitorAlert] = []
         do {
@@ -134,6 +136,8 @@ extension SiteMonitorService {
                 alerts.append(MonitorAlert(kind: .recovered, siteID: "server|\(id)|ssh",
                                            title: "\(server.name) answers again", body: "Background checks work again."))
             }
+            // Turned off while the check ran: drop the result.
+            guard servers[id] != nil else { return }
             server.problems = problems
             server.lastError = nil
             server.consecutiveFailures = 0
