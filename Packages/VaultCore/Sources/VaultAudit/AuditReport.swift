@@ -55,6 +55,8 @@ public struct AuditReport: Sendable {
     public var sites: [WebSite]
     public var containers: [Container]
     public var dockerError: String?
+    /// Why `apachectl -S` failed (sites then come from the config files only).
+    public var apacheError: String?
     public var listeners: [Listener]
     public var processes: [Int: ProcessEntry]
     public var unitFiles: [String: String]
@@ -80,7 +82,9 @@ public struct AuditReport: Sendable {
         var sites = AuditParsers.nginxSites(text(.nginx)).filter { site in
             !(site.configFile?.hasPrefix("docker:") == true && site.names.contains(where: labelledNames.contains))
         }
-        sites += AuditParsers.apacheSites(text(.apache))
+        sites += AuditParsers.mergeApache(files: AuditParsers.apacheFileSites(text(.apacheFiles)),
+                                          running: AuditParsers.apacheSites(text(.apache)))
+        apacheError = AuditParsers.apacheError(text(.apache))
         sites += AuditParsers.caddySites(text(.caddy))
         sites += fromLabels
         let labelled = Set(sites.flatMap(\.names))

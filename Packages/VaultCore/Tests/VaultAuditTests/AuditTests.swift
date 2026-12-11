@@ -54,6 +54,7 @@ enum Fixture {
     }
     stream { server { listen 5432; proxy_pass db:5432; } }
     @@vault:apache
+    @@vault:apacheFiles
     @@vault:caddy
     @@vault:proxyLabels
     @@vault:traefikFiles

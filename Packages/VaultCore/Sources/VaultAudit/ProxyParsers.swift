@@ -254,3 +254,102 @@ extension AuditParsers {
         })
     }
 }
+
+extension AuditParsers {
+    // MARK: Apache config files
+
+    /// <VirtualHost> blocks read straight from the config files (grep of the relevant
+    /// directives, "# configuration file <path>:" between files). Works when
+    /// `apachectl -S` can't run (not root, panel layouts) and adds roots and proxies.
+    public static func apacheFileSites(_ text: String) -> [WebSite] {
+        var sites: [WebSite] = []
+        var file: String?
+        var current: WebSite?
+        func finish() {
+            if let site = current, !site.names.isEmpty {
+                if let index = sites.firstIndex(where: { $0.names.first == site.names.first && Set($0.ports) == Set(site.ports) }) {
+                    sites[index].names += site.names.filter { !sites[index].names.contains($0) }
+                } else {
+                    sites.append(site)
+                }
+            }
+            current = nil
+        }
+        for raw in text.split(separator: "\n") {
+            if raw.hasPrefix("# configuration file ") {
+                finish()
+                file = String(raw.dropFirst("# configuration file ".count)).trimmingCharacters(in: CharacterSet(charactersIn: ": "))
+                continue
+            }
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            let words = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) }
+            guard let directive = words.first?.lowercased() else { continue }
+            let args = Array(words.dropFirst())
+            switch directive {
+            case "<virtualhost":
+                finish()
+                let ports = args.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ">")) }.compactMap { listenPort($0) }
+                current = WebSite(server: .apache, names: [], ports: ports.isEmpty ? [80] : Array(Set(ports)).sorted(),
+                                  ssl: ports.contains(443), root: nil, proxyTargets: [], configFile: file)
+            case "</virtualhost>":
+                finish()
+            case "servername":
+                guard var site = current, let value = args.first else { continue }
+                let name = apacheName(value)
+                if !name.isEmpty, !site.names.contains(name) { site.names.insert(name, at: 0) }
+                current = site
+            case "serveralias":
+                guard var site = current else { continue }
+                for value in args {
+                    let name = apacheName(value)
+                    if !name.isEmpty, !site.names.contains(name) { site.names.append(name) }
+                }
+                current = site
+            case "documentroot":
+                current?.root = args.first
+            case "proxypass":
+                if args.count >= 2, args[1] != "!" { current?.proxyTargets.append(args[1]) }
+            case "sslengine":
+                if args.first?.lowercased() == "on" { current?.ssl = true }
+            case "sslcertificatefile":
+                current?.ssl = true
+            default:
+                break
+            }
+        }
+        finish()
+        return sites
+    }
+
+    /// "https://www.a.com:443" → "www.a.com".
+    static func apacheName(_ value: String) -> String {
+        var rest = Substring(value)
+        if let scheme = rest.range(of: "://") { rest = rest[scheme.upperBound...] }
+        if let colon = rest.lastIndex(of: ":"), Int(rest[rest.index(after: colon)...]) != nil { rest = rest[..<colon] }
+        return String(rest).lowercased()
+    }
+
+    /// Both sources together: file blocks (with roots and proxies) first, then what only
+    /// `apachectl -S` knows; the same name on an overlapping port is one site.
+    public static func mergeApache(files: [WebSite], running: [WebSite]) -> [WebSite] {
+        var sites = files
+        for site in running {
+            guard let name = site.names.first else { continue }
+            if let index = sites.firstIndex(where: { $0.names.contains(name) && !Set($0.ports).isDisjoint(with: site.ports) }) {
+                sites[index].names += site.names.filter { !sites[index].names.contains($0) }
+            } else {
+                sites.append(site)
+            }
+        }
+        return sites
+    }
+
+    /// The reason `apachectl -S` printed nothing useful, if it said one.
+    public static func apacheError(_ text: String) -> String? {
+        text.split(separator: "\n").first { line in
+            let lower = line.lowercased()
+            return lower.contains("permission denied") || lower.contains("syntax error") || lower.contains("could not open")
+                || lower.contains("ah00526") || lower.contains("must be run as root")
+        }.map { String($0).trimmingCharacters(in: .whitespaces) }
+    }
+}

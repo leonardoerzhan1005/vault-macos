@@ -83,7 +83,14 @@ struct AuditView: View {
 
     private var results: some View {
         List {
-            section("Sites", audit.sites, empty: "No nginx or Apache sites found.")
+            if let error = audit.report?.apacheError {
+                Section {
+                    Label("apachectl -S failed: \(error). Sites were read from the config files instead; log in as root for the full list.",
+                          systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            section("Sites (\(audit.sites.count))", audit.sites, empty: "No nginx, Apache, Caddy or Traefik sites found.")
             if !audit.containers.isEmpty || audit.report?.dockerError != nil {
                 Section("Containers") {
                     if let error = audit.report?.dockerError {

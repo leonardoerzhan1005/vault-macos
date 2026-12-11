@@ -183,3 +183,57 @@ struct ContainerNginxTests {
         #expect(item.notes.contains { $0.text.contains("container “blog”") && $0.status == .warning })
     }
 }
+
+struct ApacheFilesTests {
+    let files = """
+    # configuration file /etc/apache2/sites-enabled/sozz.conf:
+    <VirtualHost *:80>
+        ServerName sozz.kz
+        ServerAlias www.sozz.kz
+        DocumentRoot /var/www/sozz
+    </VirtualHost>
+    # configuration file /etc/apache2/sites-enabled/sozz-le-ssl.conf:
+    <VirtualHost *:443>
+        ServerName sozz.kz
+        ServerAlias www.sozz.kz
+        DocumentRoot "/var/www/sozz"
+        SSLEngine on
+    </VirtualHost>
+    # configuration file /etc/apache2/conf.d/domains/shop.kz.conf:
+    <VirtualHost 82.115.43.11:8080>
+    	ServerName shop.kz
+    	ServerAlias www.shop.kz mail.shop.kz
+    	ProxyPass /api !
+    	ProxyPass / http://127.0.0.1:3000/
+    </VirtualHost>
+    <VirtualHost 82.115.43.11:8443>
+    	ServerName shop.kz
+    	SSLCertificateFile /home/admin/conf/web/ssl.shop.kz.crt
+    </VirtualHost>
+    """
+
+    @Test func readsVirtualHostsFromFiles() {
+        let sites = AuditParsers.apacheFileSites(files)
+        #expect(sites.count == 4)
+        #expect(sites[0].names == ["sozz.kz", "www.sozz.kz"] && sites[0].ports == [80] && sites[0].root == "/var/www/sozz")
+        #expect(sites[1].ssl && sites[1].ports == [443] && sites[1].root == "/var/www/sozz")
+        #expect(sites[2].names == ["shop.kz", "www.shop.kz", "mail.shop.kz"] && sites[2].proxyTargets == ["http://127.0.0.1:3000/"])
+        #expect(sites[3].ssl && sites[3].ports == [8443])
+    }
+
+    @Test func mergesWithApachectlAndKeepsSitesOnlyItKnows() {
+        let running = AuditParsers.apacheSites("""
+        *:80                   is a NameVirtualHost
+                 port 80 namevhost sozz.kz (/etc/apache2/sites-enabled/sozz.conf:1)
+                 port 80 namevhost extra.kz (/etc/apache2/other/extra.conf:1)
+        """)
+        let merged = AuditParsers.mergeApache(files: AuditParsers.apacheFileSites(files), running: running)
+        #expect(merged.count == 5)
+        #expect(merged.last?.names == ["extra.kz"])
+    }
+
+    @Test func reportsWhyApachectlFailed() {
+        #expect(AuditParsers.apacheError("AH00526: Syntax error on line 3 of /etc/apache2/x.conf:\nPermission denied") != nil)
+        #expect(AuditParsers.apacheError("VirtualHost configuration:\n*:80 a.kz (/x.conf:1)") == nil)
+    }
+}

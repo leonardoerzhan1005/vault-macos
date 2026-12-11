@@ -8,7 +8,7 @@ public enum AuditScript {
 
     /// Sections in the order they are printed.
     public enum Section: String, CaseIterable, Sendable {
-        case system, user, addresses, listeners, processes, nginx, apache, caddy, proxyLabels, traefikFiles
+        case system, user, addresses, listeners, processes, nginx, apache, apacheFiles, caddy, proxyLabels, traefikFiles
         case docker, dockerRestart
         case unitsEnabled, unitsRunning, timers, cron, fstab, mounts, firewall, certificates
     }
@@ -33,9 +33,18 @@ public enum AuditScript {
       done
     fi
     S apache
-    for c in apache2ctl apachectl httpd; do
+    for c in apache2ctl apachectl httpd /usr/local/apache/bin/apachectl /usr/sbin/apache2ctl /usr/sbin/apachectl; do
       if command -v $c >/dev/null 2>&1; then $T $c -S 2>&1 | head -c 500000; break; fi
     done
+    S apacheFiles
+    { for f in /etc/httpd/conf/httpd.conf /usr/local/apache/conf/httpd.conf /etc/apache2/httpd.conf; do [ -f "$f" ] && echo "$f"; done
+      for d in /etc/apache2/sites-enabled /etc/apache2/conf.d /etc/apache2/conf-enabled /etc/apache2/vhosts.d /etc/httpd/conf.d /etc/httpd/vhosts.d /etc/httpd/conf/vhosts /etc/httpd/conf.d/vhosts /usr/local/apache/conf/userdata /usr/local/apache/conf/includes /usr/local/apache/conf/extra; do
+        [ -d "$d" ] && find -L "$d" -maxdepth 5 -type f 2>/dev/null | head -n 3000
+      done; } | while read -r f; do
+      [ -r "$f" ] || continue
+      echo "# configuration file $f:"
+      $T grep -iE '^[[:space:]]*(<VirtualHost|</VirtualHost|ServerName|ServerAlias|DocumentRoot|ProxyPass[[:space:]]|SSLEngine|SSLCertificateFile)' "$f" 2>/dev/null
+    done | head -c 3000000
     S caddy
     for f in /etc/caddy/Caddyfile /etc/caddy/conf.d/* /etc/caddy/sites-enabled/*; do
       [ -r "$f" ] && [ -f "$f" ] && { echo "# configuration file $f:"; $T cat "$f" | head -c 500000; echo; }
