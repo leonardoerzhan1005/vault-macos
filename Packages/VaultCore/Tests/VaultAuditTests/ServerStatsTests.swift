@@ -71,6 +71,15 @@ struct MonitorScriptTests {
         #expect(body.contains("grep -qF \"AAAAC3Nza\""))
     }
 
+    @Test func uninstallChecksBeforeReplacing() throws {
+        #expect(MonitorScript.uninstallCommand(publicKey: "ssh-ed25519 short") == nil)
+        let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHk8ZQ2vYv3qG1x5o0T3b7d"
+        let command = try #require(MonitorScript.uninstallCommand(publicKey: key))
+        let encoded = try #require(command.split(separator: " ").dropFirst().first)
+        let body = String(decoding: try #require(Data(base64Encoded: String(encoded))), as: UTF8.self)
+        #expect(body.contains("vault-bak") && body.contains("$((before - removed))"))
+    }
+
     @Test func scriptStaysReadOnlyAndSplits() {
         for forbidden in [" rm ", "sudo", "systemctl restart", "docker run"] {
             #expect(!MonitorScript.script.contains(forbidden), "\(forbidden)")

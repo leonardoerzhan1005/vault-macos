@@ -80,8 +80,12 @@ extension SiteMonitorService {
     }
 
     func disableBackgroundChecks(session: SSHSession?, connectionID: UUID) async throws {
-        if let session, let keychain, let material = try MonitorKey.material(keychain: keychain, create: false) {
-            _ = try await session.execute(MonitorScript.uninstallCommand(publicKey: try MonitorKey.publicKeyLine(material)))
+        if let session, let keychain, let material = try MonitorKey.material(keychain: keychain, create: false),
+           let command = MonitorScript.uninstallCommand(publicKey: try MonitorKey.publicKeyLine(material)) {
+            let output = try await session.execute(command)
+            guard output.contains("VAULT-MONITOR-REMOVED") else {
+                throw MonitorSetupError(message: output.trimmingCharacters(in: .whitespacesAndNewlines).suffix(300).description)
+            }
         }
         servers[connectionID] = nil
         loads[connectionID] = nil
@@ -205,7 +209,7 @@ struct BackgroundChecksButton: View {
         } message: {
             Text(isOn
                  ? "Vault removes its monitoring key from ~/.ssh/authorized_keys and deletes ~/.vault/monitor.sh."
-                 : "Vault writes a read-only check script to ~/.vault/monitor.sh and adds one line to ~/.ssh/authorized_keys for its own monitoring key. That key can only run this script: no shell, no file access, no port forwarding. Your password and keys stay behind Touch ID.")
+                 : "Vault writes a read-only check script to ~/.vault/monitor.sh and adds one line to ~/.ssh/authorized_keys for its own monitoring key. That key can only run this script: no shell, no file changes, no port forwarding. Your password and keys stay behind Touch ID. Note: the script reads the web server configs, so whoever had this key could read them too.")
         }
     }
 

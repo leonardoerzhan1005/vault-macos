@@ -30,24 +30,42 @@ public enum MonitorScript {
         mkdir -p "$HOME/.vault" "$HOME/.ssh"
         echo \(script) | base64 -d > "$HOME/.vault/monitor.sh"
         chmod 700 "$HOME/.vault/monitor.sh"
-        touch "$HOME/.ssh/authorized_keys"
-        if ! grep -qF "\(blob)" "$HOME/.ssh/authorized_keys"; then
-          [ -s "$HOME/.ssh/authorized_keys" ] && [ -n "$(tail -c 1 "$HOME/.ssh/authorized_keys")" ] && echo >> "$HOME/.ssh/authorized_keys"
-          echo \(line) | base64 -d >> "$HOME/.ssh/authorized_keys"
-          echo >> "$HOME/.ssh/authorized_keys"
+        set +e
+        f="$HOME/.ssh/authorized_keys"
+        touch "$f" || { rm -f "$HOME/.vault/monitor.sh"; echo "VAULT-MONITOR-FAILED: $f is not writable"; exit 0; }
+        if ! grep -qF "\(blob)" "$f"; then
+          if [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ]; then echo >> "$f"; fi
+          { echo \(line) | base64 -d; echo; } >> "$f"
         fi
-        echo VAULT-MONITOR-INSTALLED
+        if grep -qF "\(blob)" "$f"; then
+          echo VAULT-MONITOR-INSTALLED
+        else
+          rm -f "$HOME/.vault/monitor.sh"
+          echo "VAULT-MONITOR-FAILED: couldn't add the key to $f"
+        fi
         """
         return "echo \(Data(body.utf8).base64EncodedString()) | base64 -d | sh 2>&1; exit 0"
     }
 
-    /// Removes the key line and the script.
-    public static func uninstallCommand(publicKey: String) -> String {
-        let blob = publicKey.split(separator: " ").dropFirst().first.map(String.init) ?? publicKey
+    /// Removes the key line and the script. The file is only replaced after checking
+    /// that the new copy is exactly the old one minus the monitoring line(s); a backup
+    /// stays if anything goes wrong, so a full disk can never empty authorized_keys.
+    public static func uninstallCommand(publicKey: String) -> String? {
+        guard let blob = publicKey.split(separator: " ").dropFirst().first.map(String.init), blob.count >= 40 else { return nil }
         let body = """
-        if [ -f "$HOME/.ssh/authorized_keys" ]; then
-          grep -vF "\(blob)" "$HOME/.ssh/authorized_keys" > "$HOME/.ssh/authorized_keys.vault-new" || true
-          [ -f "$HOME/.ssh/authorized_keys.vault-new" ] && cat "$HOME/.ssh/authorized_keys.vault-new" > "$HOME/.ssh/authorized_keys" && rm -f "$HOME/.ssh/authorized_keys.vault-new"
+        f="$HOME/.ssh/authorized_keys"
+        b="\(blob)"
+        if [ -f "$f" ] && grep -qF "$b" "$f"; then
+          cp -p "$f" "$f.vault-bak" || { echo "VAULT-MONITOR-FAILED: can't back up $f"; exit 0; }
+          grep -vF "$b" "$f" > "$f.vault-new"; rc=$?
+          before=$(wc -l < "$f"); removed=$(grep -cF "$b" "$f"); after=$(wc -l < "$f.vault-new")
+          if [ "$rc" -le 1 ] && [ "$after" -eq $((before - removed)) ] && cat "$f.vault-new" > "$f"; then
+            rm -f "$f.vault-new" "$f.vault-bak"
+          else
+            rm -f "$f.vault-new"
+            echo "VAULT-MONITOR-FAILED: $f was left unchanged (backup: $f.vault-bak)"
+            exit 0
+          fi
         fi
         rm -f "$HOME/.vault/monitor.sh"
         echo VAULT-MONITOR-REMOVED
