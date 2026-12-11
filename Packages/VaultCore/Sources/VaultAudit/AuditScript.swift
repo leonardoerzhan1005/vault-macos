@@ -37,8 +37,8 @@ public enum AuditScript {
       if command -v $c >/dev/null 2>&1; then $T $c -S 2>&1 | head -c 500000; break; fi
     done
     S apacheFiles
-    { for f in /etc/httpd/conf/httpd.conf /usr/local/apache/conf/httpd.conf /etc/apache2/httpd.conf; do [ -f "$f" ] && echo "$f"; done
-      for d in /etc/apache2/sites-enabled /etc/apache2/conf.d /etc/apache2/conf-enabled /etc/apache2/vhosts.d /etc/httpd/conf.d /etc/httpd/vhosts.d /etc/httpd/conf/vhosts /etc/httpd/conf.d/vhosts /usr/local/apache/conf/userdata /usr/local/apache/conf/includes /usr/local/apache/conf/extra; do
+    { for f in /etc/httpd/conf/httpd.conf /usr/local/apache/conf/httpd.conf /etc/apache2/httpd.conf /etc/apache2/conf/httpd.conf /home/*/conf/web/*/apache2*.conf /home/*/conf/web/*/httpd*.conf; do [ -f "$f" ] && echo "$f"; done
+      for d in /etc/apache2/vhosts /etc/apache2/sites-enabled /etc/apache2/conf.d /etc/apache2/conf-enabled /etc/apache2/vhosts.d /etc/httpd/conf.d /etc/httpd/vhosts.d /etc/httpd/conf/vhosts /etc/httpd/conf.d/vhosts /usr/local/apache/conf/userdata /usr/local/apache/conf/includes /usr/local/apache/conf/extra; do
         [ -d "$d" ] && find -L "$d" -maxdepth 5 -type f 2>/dev/null | head -n 3000
       done; } | while read -r f; do
       [ -r "$f" ] || continue

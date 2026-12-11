@@ -228,12 +228,16 @@ struct ApacheFilesTests {
                  port 80 namevhost extra.kz (/etc/apache2/other/extra.conf:1)
         """)
         let merged = AuditParsers.mergeApache(files: AuditParsers.apacheFileSites(files), running: running)
-        #expect(merged.count == 5)
+        // sozz.kz :80 + :443 and shop.kz :8080 + :8443 become one row each.
+        #expect(merged.count == 3)
+        #expect(merged[0].names == ["sozz.kz", "www.sozz.kz"] && merged[0].ports == [80, 443] && merged[0].ssl)
+        #expect(merged[1].ports == [8080, 8443] && merged[1].ssl && merged[1].proxyTargets == ["http://127.0.0.1:3000/"])
         #expect(merged.last?.names == ["extra.kz"])
     }
 
     @Test func reportsWhyApachectlFailed() {
         #expect(AuditParsers.apacheError("AH00526: Syntax error on line 3 of /etc/apache2/x.conf:\nPermission denied") != nil)
+        #expect(AuditParsers.apacheError("SSLCertificateFile: file '/etc/letsencrypt/live/a.kz/fullchain.pem' does not exist or is empty\nAction '-S' failed.") != nil)
         #expect(AuditParsers.apacheError("VirtualHost configuration:\n*:80 a.kz (/x.conf:1)") == nil)
     }
 }

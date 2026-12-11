@@ -341,7 +341,20 @@ extension AuditParsers {
                 sites.append(site)
             }
         }
-        return sites
+        // One row per domain: a.kz.conf (:80) and a.kz-le-ssl.conf (:443) are the same site.
+        var combined: [WebSite] = []
+        for site in sites {
+            if let name = site.names.first, let index = combined.firstIndex(where: { $0.names.first == name }) {
+                combined[index].names += site.names.filter { !combined[index].names.contains($0) }
+                combined[index].ports = Array(Set(combined[index].ports + site.ports)).sorted()
+                combined[index].ssl = combined[index].ssl || site.ssl
+                combined[index].root = combined[index].root ?? site.root
+                combined[index].proxyTargets += site.proxyTargets.filter { !combined[index].proxyTargets.contains($0) }
+            } else {
+                combined.append(site)
+            }
+        }
+        return combined
     }
 
     /// The reason `apachectl -S` printed nothing useful, if it said one.
@@ -350,6 +363,7 @@ extension AuditParsers {
             let lower = line.lowercased()
             return lower.contains("permission denied") || lower.contains("syntax error") || lower.contains("could not open")
                 || lower.contains("ah00526") || lower.contains("must be run as root")
+                || lower.contains("does not exist or is empty") || lower.contains("action '-s' failed")
         }.map { String($0).trimmingCharacters(in: .whitespaces) }
     }
 }
