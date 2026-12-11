@@ -51,19 +51,24 @@ public actor SSHSession {
     // MARK: Public API
 
     /// Connects if needed. Concurrent callers share one attempt.
+    /// A closed session stays closed: open a new SSHSession instead (it would otherwise
+    /// come back to life with nobody holding it).
     public func connect() async throws {
+        guard !isClosed else { throw VaultError.notConnected }
         if client?.isConnected == true, navigation?.isActive == true { return }
         if let connectTask { return try await connectTask.value }
         // A reconnect is already under way: let it finish instead of racing it.
         if let reconnectTask {
             await reconnectTask.value
+            guard !isClosed else { throw VaultError.notConnected }
             if client?.isConnected == true, navigation?.isActive == true { return }
+            // Another caller may have started connecting while we waited.
+            if let connectTask { return try await connectTask.value }
         }
-        isClosed = false
         state = .connecting
         let task = Task { try await self.establish() }
         connectTask = task
-        defer { connectTask = nil }
+        defer { if connectTask == task { connectTask = nil } }
         do {
             try await task.value
             guard !isClosed else { throw VaultError.notConnected }

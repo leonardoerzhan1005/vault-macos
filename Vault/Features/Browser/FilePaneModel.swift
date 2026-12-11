@@ -179,6 +179,7 @@ final class FilePaneModel {
         // apply its listing, or an older, slower one could hide files that just arrived.
         reloadGeneration += 1
         let generation = reloadGeneration
+        isLoading = true
         let folder = path
         let key = CacheKey(connectionID: cacheID, path: folder)
         await cache.invalidate(key)
@@ -203,6 +204,7 @@ final class FilePaneModel {
 
     private func load(_ target: RemotePath, keepSelection: Bool = false) {
         loadTask?.cancel()
+        reloadGeneration += 1   // an older reloadNow() must not overwrite this load
         let pathChanged = target != path
         path = target
         errorMessage = nil

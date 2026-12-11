@@ -191,6 +191,8 @@ final class SessionModel {
         }
         do {
             try await session.connect()
+            // Retried or closed while connecting: this attempt no longer owns the window.
+            guard self.session === session else { return }
             let start: RemotePath
             if let startPath, !startPath.isEmpty {
                 start = RemotePath(startPath)
@@ -206,6 +208,7 @@ final class SessionModel {
             remotePane = pane
             pane.start()
         } catch {
+            guard self.session === session else { return }
             connectError = error.localizedDescription
             self.session = nil
             stateTask?.cancel()
