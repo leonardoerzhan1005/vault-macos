@@ -28,6 +28,8 @@ struct SitesGrid<CardMenu: View>: View {
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 22)
+                // The grid must never push its minimum width up to the split view.
+                .frame(minWidth: 0, maxWidth: .infinity)
             }
             .background {
                 ZStack {

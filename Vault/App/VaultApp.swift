@@ -12,7 +12,7 @@ struct VaultApp: App {
             RootView()
                 .environment(env)
                 .environment(env.lock)
-                .frame(minWidth: 760, minHeight: 460)
+                .frame(minWidth: 800, minHeight: 460)
         }
         .modelContainer(env.modelContainer)
         .commands {

@@ -30,26 +30,35 @@ struct MainView: View {
             sidebar
                 .navigationSplitViewColumnWidth(min: 180, ideal: 210, max: 300)
         } detail: {
-            SitesGrid(
-                connections: shelfSites,
-                selection: $selectedSite,
-                onOpen: { openWindow(id: "session", value: SessionRequest(connectionID: $0.id)) },
-                onAdd: { env.activeSheet = .newConnection }
-            ) { connection in
-                contextMenu(for: connection)
-            }
-            .inspector(isPresented: $showsInspector) {
-                Group {
-                    if let connection = selectedConnection {
-                        ConnectionDetailView(connection: connection)
-                    } else {
-                        ContentUnavailableView(
-                            "No Site Selected", systemImage: "server.rack",
-                            description: Text("Click a site to see its details. Double-click to connect."))
-                    }
+            // A fixed-width details panel next to the grid (not .inspector): the inspector's
+            // changing min size inside NavigationSplitView sent AppKit into an endless
+            // layout loop and crashed the window.
+            HStack(spacing: 0) {
+                SitesGrid(
+                    connections: shelfSites,
+                    selection: $selectedSite,
+                    onOpen: { openWindow(id: "session", value: SessionRequest(connectionID: $0.id)) },
+                    onAdd: { env.activeSheet = .newConnection }
+                ) { connection in
+                    contextMenu(for: connection)
                 }
-                .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
+                .frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity)
+                if showsInspector {
+                    Divider()
+                    Group {
+                        if let connection = selectedConnection {
+                            ConnectionDetailView(connection: connection)
+                        } else {
+                            ContentUnavailableView(
+                                "No Site Selected", systemImage: "server.rack",
+                                description: Text("Click a site to see its details. Double-click to connect."))
+                        }
+                    }
+                    .frame(width: 300)
+                    .frame(maxHeight: .infinity)
+                }
             }
+            .navigationSplitViewColumnWidth(min: 580, ideal: 820)
         }
         .navigationTitle("Sites")
         .searchable(text: $search, placement: .toolbar, prompt: "Name, host or tag")
