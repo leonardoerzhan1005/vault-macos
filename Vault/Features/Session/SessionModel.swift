@@ -2,6 +2,7 @@ import AppKit
 import SwiftData
 import Foundation
 import Observation
+import VaultAudit
 import VaultCache
 import VaultLocal
 import VaultModels
@@ -103,7 +104,12 @@ final class SessionModel {
     /// Files open in the built-in editor (tiles on the shelf).
     private(set) var documents: [EditorDocument] = []
     /// The document shown instead of the file panes; nil shows the files.
-    var selectedDocumentID: UUID?
+    var selectedDocumentID: UUID? {
+        didSet { if selectedDocumentID != nil { showsAudit = false } }
+    }
+    /// The Server Audit view instead of the files.
+    var showsAudit = false
+    let audit: ServerAuditModel
     /// Owner id of this window's transfers.
     let windowID = UUID()
 
@@ -118,6 +124,7 @@ final class SessionModel {
         self.target = target
         self.startPath = startPath
         editor = RemoteEditController(isProduction: target.isProduction, serverName: target.name)
+        audit = ServerAuditModel()
         let start: RemotePath
         if !target.localStartPath.isEmpty, FolderAccess.shared.canAccess(RemotePath(target.localStartPath)) {
             start = RemotePath(target.localStartPath)
@@ -523,11 +530,30 @@ final class SessionModel {
 
     func showFiles() {
         selectedDocumentID = nil
+        showsAudit = false
+    }
+
+    func showAudit() {
+        selectedDocumentID = nil
+        showsAudit = true
+        if audit.phase == .idle { runAudit() }
+    }
+
+    /// Runs the read-only audit script over this window's connection.
+    func runAudit() {
+        guard let session, state == .connected else {
+            env?.present(VaultError.notConnected, title: "Can’t run the audit")
+            return
+        }
+        let command = AuditScript.command
+        let audit = audit
+        Task { await audit.run { try await session.execute(command) } }
     }
 
     /// Path-bar click in the editor: back to the files, in that folder.
     func showFiles(at folder: RemotePath, local: Bool) {
         selectedDocumentID = nil
+        showsAudit = false
         if local {
             layout = .dual
             sidebarTab = .local

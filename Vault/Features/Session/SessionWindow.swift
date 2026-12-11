@@ -95,6 +95,8 @@ struct SessionView: View {
             SessionShelf(model: model)
             if let document = model.selectedDocument {
                 EditorView(document: document, model: model)
+            } else if model.showsAudit {
+                AuditView(model: model)
             } else {
                 content
             }

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import VaultAudit
 import VaultModels
 import VaultTransfers
 
@@ -19,7 +20,7 @@ struct SessionShelf: View {
                 openWindow(id: "main")
             }
             .help("Show all sites")
-            ShelfTile(title: "Files", isSelected: model.selectedDocumentID == nil) {
+            ShelfTile(title: "Files", isSelected: model.selectedDocumentID == nil && !model.showsAudit) {
                 VStack(spacing: 2) {
                     Image(systemName: "server.rack").font(.system(size: 16))
                     Text("SFTP").font(.system(size: 7, weight: .bold))
@@ -29,6 +30,20 @@ struct SessionShelf: View {
                 model.showFiles()
             }
             .help("Files on \(model.target.name)")
+            ShelfTile(title: "Audit", isSelected: model.showsAudit) {
+                VStack(spacing: 2) {
+                    Image(systemName: "stethoscope").font(.system(size: 16))
+                    HStack(spacing: 2) {
+                        ForEach([AuditStatus.ok, .warning, .problem], id: \.self) { status in
+                            Circle().fill(StatusDot.color(status)).frame(width: 4, height: 4)
+                        }
+                    }
+                }
+                .foregroundStyle(Color(white: 0.35))
+            } action: {
+                model.showAudit()
+            }
+            .help("What runs on this server and what comes back after a reboot")
             ForEach(model.documents) { document in
                 DocumentTile(document: document, isSelected: model.selectedDocumentID == document.id) {
                     model.selectedDocumentID = document.id

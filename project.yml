@@ -60,6 +60,8 @@ targets:
         product: VaultAgent
       - package: VaultCore
         product: VaultSyntax
+      - package: VaultCore
+        product: VaultAudit
 
 schemes:
   Vault:
