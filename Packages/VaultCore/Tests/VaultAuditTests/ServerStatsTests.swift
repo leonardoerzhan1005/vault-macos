@@ -67,7 +67,7 @@ struct MonitorScriptTests {
         let encoded = try #require(command.split(separator: " ").dropFirst().first)
         let body = String(decoding: try #require(Data(base64Encoded: String(encoded))), as: UTF8.self)
         #expect(body.contains(">> \"$HOME/.ssh/authorized_keys\""))
-        #expect(!body.contains("> \"$HOME/.ssh/authorized_keys\"\n"))
+        #expect(!body.contains(" > \"$HOME/.ssh/authorized_keys\""))
         #expect(body.contains("grep -qF \"AAAAC3Nza\""))
     }
 
