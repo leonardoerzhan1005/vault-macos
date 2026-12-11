@@ -50,6 +50,7 @@ final class AppEnvironment {
     let directoryCache: DirectoryCache
     let transfers: TransferCenter
     let agent: AgentService
+    let monitor: SiteMonitorService
 
     var activeSheet: AppSheet?
     var presentedError: PresentedError?
@@ -72,6 +73,7 @@ final class AppEnvironment {
         self.keys = keys
         self.lock = lock
         self.agent = AgentService(keys: keys, container: modelContainer, lock: lock)
+        self.monitor = SiteMonitorService()
     }
 
     static func live() -> AppEnvironment {
@@ -87,6 +89,7 @@ final class AppEnvironment {
         env.lock.startMonitoring()
         PreviewCache.prune()
         env.agent.startIfEnabled()
+        env.monitor.start()
         return env
     }
 

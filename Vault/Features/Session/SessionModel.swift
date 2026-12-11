@@ -547,7 +547,16 @@ final class SessionModel {
         }
         let command = AuditScript.command
         let audit = audit
-        Task { await audit.run { try await session.execute(command) } }
+        Task {
+            await audit.run { try await session.execute(command) }
+            // Keep watching the sites it found (notifications when one goes down).
+            env?.monitor.adopt(monitoredSites(audit.targets.values))
+        }
+    }
+
+    func monitoredSites(_ found: some Sequence<SiteTarget>) -> [MonitoredSite] {
+        found.map { MonitoredSite(host: $0.host, port: $0.port, tls: $0.tls, server: target.name, connectionID: target.connectionID) }
+            .sorted { $0.host < $1.host }
     }
 
     /// Path-bar click in the editor: back to the files, in that folder.

@@ -21,6 +21,8 @@ final class ServerAuditModel {
     private(set) var ports: [AuditItem] = []
     private(set) var boot: [AuditItem] = []
     private(set) var finishedAt: Date?
+    /// Sites that can be checked from this Mac, by site id.
+    private(set) var targets: [String: SiteTarget] = [:]
 
     @ObservationIgnored private var pending: AuditRace?
     @ObservationIgnored private var cancelled = false
@@ -69,13 +71,9 @@ final class ServerAuditModel {
             self.report = report
             rebuild()
             phase = .running("Checking sites from this Mac…")
-            let probes: [(id: String, host: String, port: Int, tls: Bool)] = report.sites.compactMap { site in
-                guard let host = site.primaryName, host.contains("."), !host.hasPrefix("*"), !host.hasPrefix("~") else { return nil }
-                let tls = site.ssl
-                let port = tls ? (site.ports.contains(443) ? 443 : site.ports.first ?? 443)
-                               : (site.ports.contains(80) ? 80 : site.ports.first ?? 80)
-                return (site.id, host, port, tls)
-            }
+            let probes: [(id: String, host: String, port: Int, tls: Bool)] = Self.probes(for: report)
+            targets = Dictionary(probes.map { ($0.id, SiteTarget(host: $0.host, port: $0.port, tls: $0.tls)) },
+                                 uniquingKeysWith: { first, _ in first })
             // At most 8 connections from the Mac at a time.
             await withTaskGroup(of: (String, SiteCheck).self) { group in
                 var next = probes.makeIterator()
@@ -98,6 +96,17 @@ final class ServerAuditModel {
         }
     }
 
+    /// Sites with a real domain, and the port and scheme to try them on.
+    static func probes(for report: AuditReport) -> [(id: String, host: String, port: Int, tls: Bool)] {
+        report.sites.compactMap { site in
+            guard let host = site.primaryName, host.contains("."), !host.hasPrefix("*"), !host.hasPrefix("~") else { return nil }
+            let tls = site.ssl
+            let port = tls ? (site.ports.contains(443) ? 443 : site.ports.first ?? 443)
+                           : (site.ports.contains(80) ? 80 : site.ports.first ?? 80)
+            return (site.id, host, port, tls)
+        }
+    }
+
     private func rebuild() {
         guard let report else { return }
         sites = report.sites.map { AuditAnalyzer.site($0, in: report, check: checks[$0.id]) }
@@ -106,6 +115,12 @@ final class ServerAuditModel {
         ports = report.listeners.map { AuditAnalyzer.listener($0, in: report) }
         boot = AuditAnalyzer.bootChecks(report)
     }
+}
+
+struct SiteTarget: Hashable, Sendable {
+    let host: String
+    let port: Int
+    let tls: Bool
 }
 
 struct AuditStopped: LocalizedError {

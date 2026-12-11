@@ -5,6 +5,7 @@ import VaultAudit
 /// each with a green / yellow / red status and plain explanations.
 struct AuditView: View {
     let model: SessionModel
+    @Environment(AppEnvironment.self) private var env
     private var audit: ServerAuditModel { model.audit }
 
     var body: some View {
@@ -109,8 +110,17 @@ struct AuditView: View {
                 Text(empty).foregroundStyle(.secondary)
             }
             ForEach(items) { item in
-                AuditRow(item: item, badge: certificateBadge(for: item.id))
+                AuditRow(item: item, badge: certificateBadge(for: item.id), monitor: monitorToggle(for: item.id))
             }
+        }
+    }
+
+    /// Bell on a site row: notify me when this site goes down or its certificate expires.
+    private func monitorToggle(for id: String) -> MonitorToggle? {
+        guard let target = audit.targets[id], let site = model.monitoredSites([target]).first else { return nil }
+        let monitor = env.monitor
+        return MonitorToggle(isOn: monitor.isMonitored(site.id)) {
+            if monitor.isMonitored(site.id) { monitor.remove(site.id) } else { monitor.add(site) }
         }
     }
 
@@ -127,6 +137,11 @@ struct AuditView: View {
         case .unknown: "Can’t tell (needs root)"
         }
     }
+}
+
+struct MonitorToggle {
+    let isOn: Bool
+    let toggle: () -> Void
 }
 
 struct CertificateBadge {
@@ -167,6 +182,7 @@ struct StatusDot: View {
 struct AuditRow: View {
     let item: AuditItem
     let badge: CertificateBadge?
+    var monitor: MonitorToggle?
     @State private var isExpanded: Bool?
 
     var body: some View {
@@ -201,6 +217,17 @@ struct AuditRow: View {
                         .background(Capsule().fill(StatusDot.color(badge.status).opacity(0.18)))
                         .foregroundStyle(StatusDot.color(badge.status))
                         .help("Certificate valid until \(badge.expiry.formatted(date: .long, time: .omitted))")
+                }
+                if let monitor {
+                    Button(action: monitor.toggle) {
+                        Image(systemName: monitor.isOn ? "bell.fill" : "bell.slash")
+                            .foregroundStyle(monitor.isOn ? Color.accentColor : Color.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(monitor.isOn
+                          ? "Monitored: Vault notifies you when this site goes down or its SSL certificate expires. Click to stop."
+                          : "Not monitored. Click to get notified when this site goes down or its SSL certificate expires.")
+                    .accessibilityLabel(monitor.isOn ? "Stop monitoring" : "Monitor this site")
                 }
             }
         }

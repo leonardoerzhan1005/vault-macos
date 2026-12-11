@@ -13,6 +13,8 @@ struct SettingsView: View {
                 .tabItem { Label("Transfers", systemImage: "arrow.up.arrow.down") }
             EditorSettingsView()
                 .tabItem { Label("Editor", systemImage: "chevron.left.forwardslash.chevron.right") }
+            MonitorSettingsView()
+                .tabItem { Label("Monitoring", systemImage: "bell.badge") }
             AgentSettingsView()
                 .tabItem { Label("SSH Agent", systemImage: "key.horizontal") }
             KnownHostsSettingsView()
