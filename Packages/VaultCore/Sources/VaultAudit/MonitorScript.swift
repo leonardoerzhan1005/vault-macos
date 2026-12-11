@@ -59,8 +59,15 @@ public enum MonitorScript {
           cp -p "$f" "$f.vault-bak" || { echo "VAULT-MONITOR-FAILED: can't back up $f"; exit 0; }
           grep -vF "$b" "$f" > "$f.vault-new"; rc=$?
           before=$(wc -l < "$f"); removed=$(grep -cF "$b" "$f"); after=$(wc -l < "$f.vault-new")
-          if [ "$rc" -le 1 ] && [ "$after" -eq $((before - removed)) ] && cat "$f.vault-new" > "$f"; then
-            rm -f "$f.vault-new" "$f.vault-bak"
+          if [ "$rc" -le 1 ] && [ "$after" -eq $((before - removed)) ]; then
+            if cat "$f.vault-new" > "$f"; then
+              rm -f "$f.vault-new" "$f.vault-bak"
+            else
+              cat "$f.vault-bak" > "$f"
+              rm -f "$f.vault-new"
+              echo "VAULT-MONITOR-FAILED: writing $f failed; restored from $f.vault-bak"
+              exit 0
+            fi
           else
             rm -f "$f.vault-new"
             echo "VAULT-MONITOR-FAILED: $f was left unchanged (backup: $f.vault-bak)"

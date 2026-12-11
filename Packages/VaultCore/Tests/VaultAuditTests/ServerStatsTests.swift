@@ -66,8 +66,9 @@ struct MonitorScriptTests {
         let command = MonitorScript.installCommand(publicKey: "ssh-ed25519 AAAAC3Nza")
         let encoded = try #require(command.split(separator: " ").dropFirst().first)
         let body = String(decoding: try #require(Data(base64Encoded: String(encoded))), as: UTF8.self)
-        #expect(body.contains(">> \"$HOME/.ssh/authorized_keys\""))
-        #expect(!body.contains(" > \"$HOME/.ssh/authorized_keys\""))
+        #expect(body.contains("f=\"$HOME/.ssh/authorized_keys\"") && body.contains(">> \"$f\""))
+        // Only appends: no single ">" into the file anywhere.
+        #expect(body.range(of: #"(^|[^>])> "\$f""#, options: .regularExpression) == nil)
         #expect(body.contains("grep -qF \"AAAAC3Nza\""))
     }
 
