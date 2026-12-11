@@ -78,15 +78,70 @@ struct ServerPicker: View {
     }
 }
 
+/// Holds the window's model. It is created once, when the view first appears: a
+/// `State(initialValue: SessionModel(…))` in init would build a new (discarded) model,
+/// pane models and edit controller every time the parent re-evaluates.
 struct SessionView: View {
-    @Environment(AppEnvironment.self) private var env
-    @Environment(\.modelContext) private var context
-    @State private var model: SessionModel
-    @SceneStorage("paneLayout") private var storedLayout = PaneLayout.dual.rawValue
-    @State private var isChoosingFolder = false
+    let target: SessionTarget
+    let startPath: String?
+    @State private var model: SessionModel?
 
     init(target: SessionTarget, startPath: String?) {
-        _model = State(initialValue: SessionModel(target: target, startPath: startPath))
+        self.target = target
+        self.startPath = startPath
+    }
+
+    var body: some View {
+        if let model {
+            SessionContent(model: model)
+        } else {
+            Color.clear.onAppear { model = SessionModel(target: target, startPath: startPath) }
+        }
+    }
+}
+
+/// The sheets of a session window, one at a time: a transfer conflict arriving while
+/// another sheet is up waits its turn instead of being dropped (which froze the transfer).
+private enum SessionSheet: Identifiable {
+    case hostKey(HostKeyChallenge)
+    case conflict(TransferConflict)
+    case permissions(PermissionsRequest)
+
+    var id: String {
+        switch self {
+        case .hostKey(let challenge): "host-\(challenge.id)"
+        case .conflict(let conflict): "conflict-\(conflict.id)"
+        case .permissions(let request): "permissions-\(request.id)"
+        }
+    }
+}
+
+struct SessionContent: View {
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.modelContext) private var context
+    @Bindable var model: SessionModel
+    @SceneStorage("paneLayout") private var storedLayout = PaneLayout.dual.rawValue
+    @State private var isChoosingFolder = false
+    /// Which sheet is on screen, so a dismissal clears only that request.
+    @State private var presentedSheet: String?
+
+    private var sheet: Binding<SessionSheet?> {
+        Binding(get: {
+            if let challenge = model.hostKeyChallenge { return .hostKey(challenge) }
+            if let conflict = model.pendingConflict { return .conflict(conflict) }
+            if let request = model.permissionsRequest { return .permissions(request) }
+            return nil
+        }, set: { newValue in
+            guard newValue == nil, let shown = presentedSheet else { return }
+            presentedSheet = nil
+            // Dismissed: a host key without an answer counts as rejected, permissions as
+            // cancelled; a conflict is only ever closed by answering it.
+            if shown.hasPrefix("host-"), let challenge = model.hostKeyChallenge, shown == "host-\(challenge.id)" {
+                model.answerHostKey(false)
+            } else if shown.hasPrefix("permissions-"), let request = model.permissionsRequest, shown == "permissions-\(request.id)" {
+                model.permissionsRequest = nil
+            }
+        })
     }
 
     var body: some View {
@@ -107,16 +162,21 @@ struct SessionView: View {
             }
         }
         .toolbar { toolbar }
-        .sheet(item: Binding(get: { model.hostKeyChallenge }, set: { if $0 == nil { model.answerHostKey(false) } })) { challenge in
-            HostKeySheet(challenge: challenge) { model.answerHostKey($0) }
+        .sheet(item: sheet) { sheet in
+            Group {
+                switch sheet {
+                case .hostKey(let challenge):
+                    HostKeySheet(challenge: challenge) { model.answerHostKey($0) }
+                case .conflict(let conflict):
+                    ConflictSheet(conflict: conflict) { model.answerConflict($0) }
+                        .interactiveDismissDisabled()
+                case .permissions(let request):
+                    PermissionsSheet(items: request.items) { model.applyPermissions(request, mode: $0) }
+                }
+            }
+            .onAppear { presentedSheet = sheet.id }
         }
         .focusedSceneValue(\.session, model)
-        .sheet(item: Binding(get: { model.pendingConflict }, set: { _ in })) { conflict in
-            ConflictSheet(conflict: conflict) { model.answerConflict($0) }
-        }
-        .sheet(item: $model.permissionsRequest) { request in
-            PermissionsSheet(items: request.items) { model.applyPermissions(request, mode: $0) }
-        }
         .confirmationDialog(
             model.confirmation?.title ?? "",
             isPresented: Binding(get: { model.confirmation != nil }, set: { if !$0 { model.dismissConfirmation() } }),

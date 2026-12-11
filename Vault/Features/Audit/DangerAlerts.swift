@@ -90,7 +90,7 @@ final class DangerAlertCenter {
     private func showPanel() {
         if panel == nil {
             let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 260),
-                                styleMask: [.titled, .closable, .fullSizeContentView, .hudWindow, .utilityWindow],
+                                styleMask: [.titled, .fullSizeContentView, .hudWindow, .utilityWindow],   // no close box: Acknowledge stops the siren
                                 backing: .buffered, defer: false)
             panel.title = "Danger"
             panel.titlebarAppearsTransparent = true

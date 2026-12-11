@@ -10,7 +10,9 @@ struct VaultApp: App {
     @AppStorage(MonitorSettings.menuBarKey) private var showsMenuBarIcon = true
 
     var body: some Scene {
-        WindowGroup("Vault", id: "main") {
+        // One main window: openWindow(id: "main") from the shelf or palette brings it to
+        // the front instead of opening another copy sharing the same sheets and alerts.
+        Window("Vault", id: "main") {
             RootView()
                 .environment(env)
                 .environment(env.lock)

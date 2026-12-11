@@ -93,6 +93,8 @@ final class RemoteEditController {
             stop(session)
             throw error
         }
+        // The window closed while the file was downloading: don't open or watch it.
+        guard sessions.contains(where: { $0 === session }) else { return }
         session.watcher = FileWatcher(url: session.localURL) { [weak self, weak session] in
             Task { @MainActor in
                 guard let self, let session else { return }
@@ -137,9 +139,14 @@ final class RemoteEditController {
             session.uploadAgain = true
             return
         }
+        // Claim the upload before the first await: two quick saves on a slow server
+        // must not both pass this point and write the same remote file at once.
+        session.isUploading = true
         let fs = session.fileSystem
         if !session.overwriteServerChanges, let current = try? await fs.stat(session.remotePath),
            current.size != session.serverSize || current.modified != session.serverModified {
+            session.isUploading = false
+            session.uploadAgain = false
             session.state = .waitingForConfirmation
             confirm?("“\(session.name)” changed on the server",
                      "Someone changed it on \(serverName) after you opened it. Uploading replaces their version with yours.",
@@ -150,6 +157,8 @@ final class RemoteEditController {
             return
         }
         if isProduction && !session.productionConfirmed {
+            session.isUploading = false
+            session.uploadAgain = false
             session.state = .waitingForConfirmation
             confirm?("Save to a production server?",
                      "“\(session.name)” will be uploaded to \(serverName) every time you save it in the editor.",
@@ -159,7 +168,6 @@ final class RemoteEditController {
             }
             return
         }
-        session.isUploading = true
         session.state = .uploading
         do {
             try await fs.upload(session.localURL, to: session.remotePath, offset: 0, progress: { _ in })

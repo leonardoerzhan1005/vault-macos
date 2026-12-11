@@ -111,14 +111,20 @@ extension SiteMonitorService {
             // Never approve a host key in the background: an unknown or changed key fails.
             let session = SSHSession(endpoint: endpoint, knownHosts: knownHosts,
                                      credential: { .privateKey(material) }, approveHostKey: { _ in false })
+            // Cancelling doesn't interrupt a connect or a command, so a watchdog closes
+            // the session instead: one dead server can't hold up the others.
+            let watchdog = Task {
+                try await Task.sleep(for: .seconds(90))
+                await session.close()
+            }
             let output: String
             do {
-                output = try await Self.withTimeout(seconds: 90) {
-                    try await session.connect()
-                    return try await session.execute("check")
-                }
+                try await session.connect()
+                output = try await session.execute("check")
+                watchdog.cancel()
                 await session.close()
             } catch {
+                watchdog.cancel()
                 await session.close()
                 throw error
             }
@@ -146,6 +152,7 @@ extension SiteMonitorService {
             servers[id] = server
             if let stats { record(stats, connectionID: id, server: server.name) }
         } catch {
+            guard servers[id] != nil else { return }   // turned off meanwhile
             server.lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             server.consecutiveFailures += 1
             server.lastCheck = Date()
@@ -159,19 +166,6 @@ extension SiteMonitorService {
         }
         save()
         for alert in alerts { await post(alert) }
-    }
-
-    private static func withTimeout<T: Sendable>(seconds: Double, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask { try await work() }
-            group.addTask {
-                try await Task.sleep(for: .seconds(seconds))
-                throw MonitorSetupError(message: "No answer within \(Int(seconds)) seconds.")
-            }
-            let result = try await group.next()!
-            group.cancelAll()
-            return result
-        }
     }
 }
 

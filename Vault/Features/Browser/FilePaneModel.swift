@@ -175,24 +175,31 @@ final class FilePaneModel {
 
     /// Fetches the current folder from the server, bypassing the cache, and waits for it.
     func reloadNow() async {
+        // Many transfers finishing at once each ask for a reload; only the newest may
+        // apply its listing, or an older, slower one could hide files that just arrived.
+        reloadGeneration += 1
+        let generation = reloadGeneration
         let folder = path
         let key = CacheKey(connectionID: cacheID, path: folder)
         await cache.invalidate(key)
         loadTask?.cancel()
         do {
             let items = try await fileSystem.list(folder)
+            guard generation == reloadGeneration else { return }
             await cache.store(items, for: key)
             // The user may have moved on while this was loading: never show this folder's
             // items under another folder's path.
-            guard path == folder else { return }
+            guard path == folder, generation == reloadGeneration else { return }
             apply(items, stale: false)
             errorMessage = nil
         } catch {
-            guard path == folder else { return }
+            guard path == folder, generation == reloadGeneration else { return }
             errorMessage = error.localizedDescription
         }
         isLoading = false
     }
+
+    @ObservationIgnored private var reloadGeneration = 0
 
     private func load(_ target: RemotePath, keepSelection: Bool = false) {
         loadTask?.cancel()

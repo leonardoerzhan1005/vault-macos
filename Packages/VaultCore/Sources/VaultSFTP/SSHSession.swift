@@ -53,6 +53,11 @@ public actor SSHSession {
     public func connect() async throws {
         if client?.isConnected == true, navigation?.isActive == true { return }
         if let connectTask { return try await connectTask.value }
+        // A reconnect is already under way: let it finish instead of racing it.
+        if let reconnectTask {
+            await reconnectTask.value
+            if client?.isConnected == true, navigation?.isActive == true { return }
+        }
         isClosed = false
         state = .connecting
         let task = Task { try await self.establish() }
@@ -60,6 +65,7 @@ public actor SSHSession {
         defer { connectTask = nil }
         do {
             try await task.value
+            guard !isClosed else { throw VaultError.notConnected }
             state = .connected
             startKeepAlive()
         } catch {
@@ -110,6 +116,7 @@ public actor SSHSession {
         isClosed = true
         keepAliveTask?.cancel()
         reconnectTask?.cancel()
+        connectTask?.cancel()
         let oldNavigation = navigation, oldClient = client
         navigation = nil
         client = nil
@@ -139,6 +146,11 @@ public actor SSHSession {
         } catch {
             throw ConnectErrorMapper.map(error, host: endpoint.host, hostKeyOutcome: hostKeyDelegate.outcome)
         }
+        // Closed while connecting (window closed during a host-key question): drop it.
+        if isClosed {
+            try? await newClient.close()
+            throw VaultError.notConnected
+        }
         let newNavigation: SFTPClient
         do {
             newNavigation = try await newClient.openSFTP()
@@ -146,11 +158,23 @@ public actor SSHSession {
             try? await newClient.close()
             throw SFTPErrorMapper.map(error, path: "/")
         }
-        newClient.onDisconnect { [weak self] in
-            Task { await self?.connectionDropped() }
+        if isClosed {
+            try? await newNavigation.close()
+            try? await newClient.close()
+            throw VaultError.notConnected
         }
-        client = newClient
-        navigation = newNavigation
+        let identity = ObjectIdentifier(newClient)
+        newClient.onDisconnect { [weak self] in
+            // Only the current client may trigger a reconnect; a replaced one closing later must not.
+            Task { await self?.connectionDropped(from: identity) }
+        }
+        // Another attempt won meanwhile: keep it, close ours. (No await between check and swap.)
+        if client?.isConnected == true, navigation?.isActive == true {
+            Task { try? await newNavigation.close(); try? await newClient.close() }
+        } else {
+            client = newClient
+            navigation = newNavigation
+        }
         Log.network.info("Connected to \(self.endpoint.displayName, privacy: .private)")
     }
 
@@ -218,15 +242,19 @@ public actor SSHSession {
         if !alive { await connectionDropped() }
     }
 
-    private func connectionDropped() async {
+    /// `from` is the client that reported the drop (nil: the keep-alive noticed it).
+    private func connectionDropped(from identity: ObjectIdentifier? = nil) async {
         guard !isClosed, reconnectTask == nil, state != .connecting else { return }
+        if let identity, client.map({ ObjectIdentifier($0) }) != identity { return }
         Log.network.info("Connection dropped; reconnecting")
         keepAliveTask?.cancel()
         let oldClient = client
         client = nil
         navigation = nil
-        try? await oldClient?.close()
+        // Claim the reconnect before any await, so a second drop report can't start
+        // another loop while the old client is closing.
         reconnectTask = Task { [weak self] in
+            try? await oldClient?.close()
             await self?.reconnectLoop()
         }
     }
@@ -239,6 +267,7 @@ public actor SSHSession {
             try? await Task.sleep(for: delay)
             do {
                 try await establish()
+                guard !isClosed else { return }
                 state = .connected
                 startKeepAlive()
                 return

@@ -127,7 +127,8 @@ final class PromiseHandler: NSObject, NSFilePromiseProviderDelegate, @unchecked 
                 [request], from: source, to: finder, owner: owner,
                 options: TransferOptions(writeDirectly: true, assumeDestinationFree: true),
                 resolver: { _ in ConflictResolution(action: .keepBoth) })
-            let status = await manager.waitUntilFinished(ids[0])
+            guard let id = ids.first else { return completion.call(CocoaError(.userCancelled)) }
+            let status = await manager.waitUntilFinished(id)
             switch status {
             case .completed: completion.call(nil)
             case .failed(let message): completion.call(VaultError.remote(message))
