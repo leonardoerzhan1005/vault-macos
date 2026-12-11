@@ -17,7 +17,10 @@ public enum AuditAnalyzer {
     public static func site(_ site: WebSite, in report: AuditReport, check: SiteCheck?, now: Date = Date()) -> AuditItem {
         var notes: [AuditNote] = []
         let serverName = site.server.displayName
-        if report.webServerUnit(site.server) == nil, let proxy = report.proxyContainer(site.server) {
+        if let own = report.configContainer(of: site) {
+            notes += containerBootNotes(own, report: report, prefix: "\(serverName) (container “\(own.name)”)")
+        } else if site.configFile?.hasPrefix("label:") == true || report.webServerUnit(site.server) == nil,
+                  let proxy = report.proxyContainer(site.server) {
             notes += containerBootNotes(proxy, report: report, prefix: "\(serverName) (container “\(proxy.name)”)")
         } else if let unit = report.webServerUnit(site.server) {
             if !report.isRunning(unit) && !report.runningUnits.isEmpty {

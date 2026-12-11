@@ -115,3 +115,71 @@ struct ProxyAnalysisTests {
         #expect(SiteProbe.header("x-none", in: data) == nil)
     }
 }
+
+struct ContainerNginxTests {
+    static let output: String = {
+        var output = Fixture.output
+        output = output.replacingOccurrences(of: "@@vault:docker\n", with: """
+            @@vault:docker
+            proxy\tnginx:1.27\trunning\tUp 2 days\t0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp\tsozz
+            sozz-app-1\tsozz/app\trunning\tUp 2 days\t\tsozz
+            gateway\tnginxproxy/nginx-proxy\trunning\tUp 2 days\t0.0.0.0:8443->443/tcp\t
+            blog\twordpress\trunning\tUp 2 days\t\t
+
+            """)
+        output = output.replacingOccurrences(of: "@@vault:dockerRestart\n", with: """
+            @@vault:dockerRestart
+            /proxy\talways
+            /sozz-app-1\tunless-stopped
+            /gateway\talways
+            /blog\tno
+
+            """)
+        // What the script prints for `docker exec proxy nginx -T` (markers rewritten by sed).
+        output += """
+
+            @@vault:nginx
+            # configuration file docker:proxy:/etc/nginx/nginx.conf:
+            http { include /etc/nginx/conf.d/*.conf;
+            # configuration file docker:proxy:/etc/nginx/conf.d/sozz.conf:
+            server {
+                listen 443 ssl;
+                server_name sozz.kz www.sozz.kz;
+                ssl_certificate /etc/ssl/sozz.pem;
+                location / { proxy_pass http://app:3000; }
+            }
+            }
+            # configuration file docker:gateway:/etc/nginx/conf.d/default.conf:
+            http {
+            upstream blog.kz { server 172.18.0.5:80; }
+            server { listen 443 ssl; server_name blog.kz; location / { proxy_pass http://blog.kz; } }
+            }
+            @@vault:proxyLabels
+            /blog\tenv:VIRTUAL_HOST=blog.kz
+            /blog\tenv:LETSENCRYPT_HOST=blog.kz
+            """
+        return output
+    }()
+
+    @Test func nginxInsideAContainer() throws {
+        let report = AuditReport(output: Self.output)
+        let site = try #require(report.sites.first { $0.names.contains("sozz.kz") })
+        #expect(site.server == .nginx && site.ssl && site.ports == [443])
+        #expect(site.configFile == "docker:proxy:/etc/nginx/conf.d/sozz.conf")
+        let item = AuditAnalyzer.site(site, in: report, check: nil)
+        #expect(item.notes.contains { $0.text.hasPrefix("nginx (container “proxy”)") && $0.status == .ok })
+        #expect(item.notes.contains { $0.text.contains("Backend “app” is container “sozz-app-1”") && $0.status == .ok })
+        #expect(!item.notes.contains { $0.text.contains("nginx.service") })
+    }
+
+    @Test func nginxProxyVirtualHost() throws {
+        let report = AuditReport(output: Self.output)
+        let blogs = report.sites.filter { $0.names.contains("blog.kz") }
+        #expect(blogs.count == 1)
+        let site = try #require(blogs.first)
+        #expect(site.configFile == "label:blog" && site.ssl)
+        let item = AuditAnalyzer.site(site, in: report, check: nil)
+        #expect(item.notes.contains { $0.text.hasPrefix("nginx (container “gateway”)") })
+        #expect(item.notes.contains { $0.text.contains("container “blog”") && $0.status == .warning })
+    }
+}

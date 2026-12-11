@@ -27,6 +27,11 @@ public enum AuditScript {
         [ -r "$f" ] && { echo "# configuration file $f:"; $T cat "$f"; echo; }
       done; } | head -c 4000000
     fi
+    if command -v docker >/dev/null 2>&1; then
+      for c in $($T docker ps --format '{{.Names}} {{.Image}}' 2>/dev/null | awk 'tolower($2) ~ /nginx|openresty/ {print $1}'); do
+        $T docker exec "$c" nginx -T 2>/dev/null | sed "s|^# configuration file |# configuration file docker:$c:|" | head -c 2000000; echo
+      done
+    fi
     S apache
     for c in apache2ctl apachectl httpd; do
       if command -v $c >/dev/null 2>&1; then $T $c -S 2>&1 | head -c 500000; break; fi
@@ -43,8 +48,8 @@ public enum AuditScript {
     S proxyLabels
     if command -v docker >/dev/null 2>&1; then
       ids=$($T docker ps -aq 2>/dev/null)
-      [ -n "$ids" ] && $T docker inspect --format '{{range $k, $v := .Config.Labels}}{{$.Name}}	{{$k}}={{$v}}{{println}}{{end}}' $ids 2>/dev/null \
-        | grep -E '	(traefik\.http\.routers\.[^=]+\.(rule|tls|tls\.certresolver|entrypoints)|traefik\.http\.services\.[^=]+\.loadbalancer\.server\.port|caddy(_[0-9]+)?|caddy(_[0-9]+)?\.reverse_proxy)=' | head -c 500000
+      [ -n "$ids" ] && $T docker inspect --format '{{range $k, $v := .Config.Labels}}{{$.Name}}	{{$k}}={{$v}}{{println}}{{end}}{{range .Config.Env}}{{$.Name}}	env:{{.}}{{println}}{{end}}' $ids 2>/dev/null \
+        | grep -E '	(env:(VIRTUAL_HOST|VIRTUAL_PORT|LETSENCRYPT_HOST)|traefik\.http\.routers\.[^=]+\.(rule|tls|tls\.certresolver|entrypoints)|traefik\.http\.services\.[^=]+\.loadbalancer\.server\.port|caddy(_[0-9]+)?|caddy(_[0-9]+)?\.reverse_proxy)=' | head -c 500000
     fi
     S traefikFiles
     for d in /etc/traefik /opt/traefik; do

@@ -140,6 +140,7 @@ extension AuditParsers {
         var routers: [String: [String: Router]] = [:]        // container → router → settings
         var servicePorts: [String: String] = [:]             // container → port
         var caddy: [String: [String: String]] = [:]          // container → caddy key → value
+        var env: [String: [String: String]] = [:]            // container → VIRTUAL_HOST etc. (nginx-proxy)
         var order: [String] = []
 
         for line in text.split(separator: "\n") {
@@ -164,6 +165,8 @@ extension AuditParsers {
                 routers[container, default: [:]][parts[0]] = router
             } else if key.hasPrefix("traefik.http.services."), key.hasSuffix(".loadbalancer.server.port") {
                 servicePorts[container] = value
+            } else if key.hasPrefix("env:") {
+                env[container, default: [:]][String(key.dropFirst(4))] = value
             } else if key.hasPrefix("caddy") {
                 caddy[container, default: [:]][key] = value
             }
@@ -180,19 +183,30 @@ extension AuditParsers {
         }
         for container in order {
             let target = "container:\(container)" + (servicePorts[container].map { ":\($0)" } ?? "")
+            let origin = "label:\(container)"
             for name in (routers[container] ?? [:]).keys.sorted() {
                 guard let router = routers[container]?[name] else { continue }
                 let hosts = hostsInRule(router.rule)
                 guard !hosts.isEmpty else { continue }
                 let tls = router.tls || ["websecure", "https", "443"].contains { router.entrypoints.contains($0) }
                 add(WebSite(server: .traefik, names: hosts, ports: [tls ? 443 : 80], ssl: tls, root: nil,
-                            proxyTargets: [target], configFile: "docker:\(container)"))
+                            proxyTargets: [target], configFile: origin))
             }
             for (key, value) in caddy[container] ?? [:] where !key.contains(".") {
-                var site = caddySite(addresses: value, file: "docker:\(container)")
+                var site = caddySite(addresses: value, file: origin)
                 guard !site.names.isEmpty else { continue }
                 site.proxyTargets = [target]
                 add(site)
+            }
+            // nginx-proxy (and acme-companion): VIRTUAL_HOST=a.com,b.com
+            if let hosts = env[container]?["VIRTUAL_HOST"] {
+                let names = hosts.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                let tls = env[container]?["LETSENCRYPT_HOST"].map { !$0.isEmpty } ?? false
+                let port = env[container]?["VIRTUAL_PORT"]
+                if !names.isEmpty {
+                    add(WebSite(server: .nginx, names: names, ports: tls ? [80, 443] : [80], ssl: tls, root: nil,
+                                proxyTargets: ["container:\(container)" + (port.map { ":\($0)" } ?? "")], configFile: origin))
+                }
             }
         }
         return sites

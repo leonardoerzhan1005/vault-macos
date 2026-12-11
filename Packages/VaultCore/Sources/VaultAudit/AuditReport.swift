@@ -74,10 +74,15 @@ public struct AuditReport: Sendable {
             line.hasPrefix("PRETTY_NAME=") ? String(line.dropFirst(12)).trimmingCharacters(in: CharacterSet(charactersIn: "\"")) : String(line)
         }.filter { !$0.isEmpty }.joined(separator: " · ")
         isRoot = text(.user).trimmingCharacters(in: .whitespacesAndNewlines) == "0"
-        var sites = AuditParsers.nginxSites(text(.nginx))
+        let fromLabels = AuditParsers.labelSites(text(.proxyLabels))
+        let labelledNames = Set(fromLabels.flatMap(\.names))
+        // nginx-proxy's generated config repeats its VIRTUAL_HOST sites: keep the label version.
+        var sites = AuditParsers.nginxSites(text(.nginx)).filter { site in
+            !(site.configFile?.hasPrefix("docker:") == true && site.names.contains(where: labelledNames.contains))
+        }
         sites += AuditParsers.apacheSites(text(.apache))
         sites += AuditParsers.caddySites(text(.caddy))
-        sites += AuditParsers.labelSites(text(.proxyLabels))
+        sites += fromLabels
         let labelled = Set(sites.flatMap(\.names))
         sites += AuditParsers.traefikFileSites(text(.traefikFiles)).filter { !$0.names.contains(where: labelled.contains) }
         addresses = AuditParsers.addresses(text(.addresses))
@@ -159,8 +164,16 @@ public struct AuditReport: Sendable {
 
     /// The Caddy / Traefik container, when the proxy runs in Docker.
     public func proxyContainer(_ server: WebSite.Server) -> Container? {
-        containers.first { $0.image.lowercased().contains(server.rawValue) && !$0.image.lowercased().contains("docker-proxy") }
+        containers.first { $0.image.lowercased().contains("\(server.rawValue)-proxy") }
+            ?? containers.first { $0.image.lowercased().contains(server.rawValue) && !$0.image.lowercased().contains("docker-proxy") }
             ?? containers.first { $0.image.lowercased().contains(server.rawValue) }
+    }
+
+    /// Container a site's config came from ("docker:web:/etc/nginx/conf.d/x.conf").
+    public func configContainer(of site: WebSite) -> Container? {
+        guard let file = site.configFile, file.hasPrefix("docker:") else { return nil }
+        let name = file.dropFirst("docker:".count).split(separator: ":").first.map(String.init) ?? ""
+        return container(named: name)
     }
 
     /// "app", "shop-app-1", "shop_app_1" for a Docker network name like "app".
