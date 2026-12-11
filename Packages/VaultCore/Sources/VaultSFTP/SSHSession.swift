@@ -86,7 +86,7 @@ public actor SSHSession {
 
     /// Runs one command and returns its output. The app only passes the fixed, read-only
     /// `AuditScript.command` (Server Audit); integration tests use it for fixtures.
-    public func execute(_ command: String, maxBytes: Int = 8 * 1024 * 1024) async throws -> String {
+    @_spi(Audit) public func execute(_ command: String, maxBytes: Int = 16 * 1024 * 1024) async throws -> String {
         _ = try await sftp()
         guard let client else { throw VaultError.notConnected }
         let buffer = try await client.executeCommand(command, maxResponseSize: maxBytes)

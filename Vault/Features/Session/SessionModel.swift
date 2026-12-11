@@ -7,7 +7,7 @@ import VaultCache
 import VaultLocal
 import VaultModels
 import VaultSecurity
-import VaultSFTP
+@_spi(Audit) import VaultSFTP
 import VaultStore
 import VaultTransfers
 

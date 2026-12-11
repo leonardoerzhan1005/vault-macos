@@ -18,35 +18,35 @@ public enum AuditScript {
     S system; uname -sr; grep '^PRETTY_NAME=' /etc/os-release 2>/dev/null; uptime
     S user; id -u
     S listeners; $T ss -tlnpH 2>/dev/null || $T netstat -tlnp 2>/dev/null
-    S processes; ps -eo pid=,unit=,user=,comm= 2>/dev/null || ps -eo pid=,user=,comm=
+    S processes; { $T ps -eo pid=,unit=,user=,comm= 2>/dev/null || $T ps -eo pid=,user=,comm=; } | head -c 1000000
     S nginx
     if command -v nginx >/dev/null 2>&1 || [ -d /etc/nginx ]; then
-      $T nginx -T 2>/dev/null || for f in /etc/nginx/nginx.conf /etc/nginx/conf.d/*.conf /etc/nginx/sites-enabled/*; do
-        [ -r "$f" ] && { echo "# configuration file $f:"; cat "$f"; echo; }
-      done
+      { $T nginx -T 2>/dev/null || for f in /etc/nginx/nginx.conf /etc/nginx/conf.d/*.conf /etc/nginx/sites-enabled/*; do
+        [ -r "$f" ] && { echo "# configuration file $f:"; $T cat "$f"; echo; }
+      done; } | head -c 4000000
     fi
     S apache
     for c in apache2ctl apachectl httpd; do
-      if command -v $c >/dev/null 2>&1; then $T $c -S 2>&1; break; fi
+      if command -v $c >/dev/null 2>&1; then $T $c -S 2>&1 | head -c 500000; break; fi
     done
     S docker
     if command -v docker >/dev/null 2>&1; then
-      $T docker ps -a --no-trunc --format '{{.Names}}	{{.Image}}	{{.State}}	{{.Status}}	{{.Ports}}	{{.Label "com.docker.compose.project"}}' 2>&1
+      $T docker ps -a --no-trunc --format '{{.Names}}	{{.Image}}	{{.State}}	{{.Status}}	{{.Ports}}	{{.Label "com.docker.compose.project"}}' 2>&1 | head -c 1000000
     fi
     S dockerRestart
     if command -v docker >/dev/null 2>&1; then
       ids=$($T docker ps -aq 2>/dev/null)
       [ -n "$ids" ] && $T docker inspect --format '{{.Name}}	{{.HostConfig.RestartPolicy.Name}}' $ids 2>/dev/null
     fi
-    S unitsEnabled; systemctl list-unit-files --type=service,timer,socket --no-legend --no-pager 2>/dev/null
-    S unitsRunning; systemctl list-units --type=service --state=running --no-legend --no-pager --plain 2>/dev/null
-    S timers; systemctl list-timers --all --no-legend --no-pager 2>/dev/null
-    S cron; crontab -l 2>/dev/null; cat /etc/crontab /etc/cron.d/* 2>/dev/null
-    S fstab; cat /etc/fstab 2>/dev/null
-    S mounts; findmnt -rn -o TARGET,SOURCE,FSTYPE 2>/dev/null || cat /proc/mounts
+    S unitsEnabled; $T systemctl list-unit-files --type=service,timer,socket --no-legend --no-pager 2>/dev/null
+    S unitsRunning; $T systemctl list-units --type=service --state=running --no-legend --no-pager --plain 2>/dev/null
+    S timers; $T systemctl list-timers --all --no-legend --no-pager 2>/dev/null
+    S cron; $T crontab -l 2>/dev/null; $T cat /etc/crontab /etc/cron.d/* 2>/dev/null | head -c 200000
+    S fstab; $T cat /etc/fstab 2>/dev/null
+    S mounts; $T findmnt -rn -o TARGET,SOURCE,FSTYPE 2>/dev/null || $T cat /proc/mounts
     S firewall
     for u in ufw firewalld netfilter-persistent nftables iptables; do
-      printf '%s ' "$u"; systemctl is-enabled "$u" 2>/dev/null || echo missing
+      printf '%s ' "$u"; $T systemctl is-enabled "$u" 2>/dev/null || echo missing
     done
     for f in /etc/iptables/rules.v4 /etc/sysconfig/iptables /etc/nftables.conf; do [ -s "$f" ] && echo "file $f"; done
     S certificates

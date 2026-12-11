@@ -43,6 +43,8 @@ struct AuditView: View {
             if case .running(let step) = audit.phase {
                 ProgressView().controlSize(.small)
                 Text(step).foregroundStyle(.secondary)
+                Button("Stop") { audit.cancel() }
+                    .buttonStyle(ClassicBarButtonStyle())
             } else if let finished = audit.finishedAt {
                 Text("Checked at \(finished.formatted(date: .omitted, time: .shortened))").foregroundStyle(.secondary)
             }
