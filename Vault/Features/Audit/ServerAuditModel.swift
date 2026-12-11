@@ -106,7 +106,7 @@ final class ServerAuditModel {
         report.sites.compactMap { site in
             guard let host = site.primaryName, host.contains("."), !host.hasPrefix("*"), !host.hasPrefix("~") else { return nil }
             let tls = site.ssl
-            let port = tls ? (site.ports.contains(443) ? 443 : site.ports.first ?? 443)
+            let port = tls ? (site.ports.contains(443) ? 443 : site.ports.first { $0 != 80 && $0 != 8080 } ?? 443)
                            : (site.ports.contains(80) ? 80 : site.ports.first ?? 80)
             return (site.id, host, port, tls)
         }
