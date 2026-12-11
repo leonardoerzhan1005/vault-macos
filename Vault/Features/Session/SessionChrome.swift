@@ -20,7 +20,7 @@ struct SessionShelf: View {
                 openWindow(id: "main")
             }
             .help("Show all sites")
-            ShelfTile(title: "Files", isSelected: model.selectedDocumentID == nil && !model.showsAudit) {
+            ShelfTile(title: "Files", isSelected: model.selectedDocumentID == nil && !model.showsAudit && !model.showsLoad) {
                 VStack(spacing: 2) {
                     Image(systemName: "server.rack").font(.system(size: 16))
                     Text("SFTP").font(.system(size: 7, weight: .bold))
@@ -44,6 +44,22 @@ struct SessionShelf: View {
                 model.showAudit()
             }
             .help("What runs on this server and what comes back after a reboot")
+            ShelfTile(title: "Load", isSelected: model.showsLoad) {
+                VStack(spacing: 2) {
+                    Image(systemName: "gauge.with.dots.needle.33percent").font(.system(size: 16))
+                    if let stats = model.load.stats {
+                        Text("\(Int(((stats.cpu ?? 0) * 100).rounded()))%")
+                            .font(.system(size: 7, weight: .bold))
+                            .foregroundStyle(StatusDot.color(stats.overallStatus))
+                    } else {
+                        Text("CPU").font(.system(size: 7, weight: .bold))
+                    }
+                }
+                .foregroundStyle(Color(white: 0.35))
+            } action: {
+                model.showLoad()
+            }
+            .help("CPU, memory and disks of this server, live")
             ForEach(model.documents) { document in
                 DocumentTile(document: document, isSelected: model.selectedDocumentID == document.id) {
                     model.selectedDocumentID = document.id

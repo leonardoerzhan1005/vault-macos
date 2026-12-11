@@ -97,6 +97,8 @@ struct SessionView: View {
                 EditorView(document: document, model: model)
             } else if model.showsAudit {
                 AuditView(model: model)
+            } else if model.showsLoad {
+                LoadView(model: model)
             } else {
                 content
             }

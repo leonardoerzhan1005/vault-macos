@@ -105,11 +105,20 @@ final class SessionModel {
     private(set) var documents: [EditorDocument] = []
     /// The document shown instead of the file panes; nil shows the files.
     var selectedDocumentID: UUID? {
-        didSet { if selectedDocumentID != nil { showsAudit = false } }
+        didSet { if selectedDocumentID != nil { showsAudit = false; showsLoad = false } }
     }
     /// The Server Audit view instead of the files.
-    var showsAudit = false
+    var showsAudit = false {
+        didSet { if showsAudit { showsLoad = false } }
+    }
     let audit: ServerAuditModel
+    /// The live "Load" view (CPU, memory, disks).
+    var showsLoad = false {
+        didSet {
+            if showsLoad { showsAudit = false; startLoad() } else { load.stop() }
+        }
+    }
+    let load = ServerLoadModel()
     /// Owner id of this window's transfers.
     let windowID = UUID()
 
@@ -213,6 +222,7 @@ final class SessionModel {
         conflictQueue = []
         pendingConflict = nil
         editor.stopAll()
+        load.stop()
         stateTask?.cancel()
         hostKeyContinuation?.resume(returning: false)
         hostKeyContinuation = nil
@@ -531,6 +541,29 @@ final class SessionModel {
     func showFiles() {
         selectedDocumentID = nil
         showsAudit = false
+        showsLoad = false
+    }
+
+    func showLoad() {
+        selectedDocumentID = nil
+        showsLoad = true
+    }
+
+    /// The Load view was opened before the connection was ready.
+    func resumeLoadIfNeeded() {
+        if showsLoad && !load.isRunning { startLoad() }
+    }
+
+    /// Polls the server's load while the Load view is open (stops when it closes).
+    private func startLoad() {
+        guard let session, state == .connected else { return }
+        let command = ServerStats.command
+        let monitor = env?.monitor
+        let connectionID = target.connectionID
+        let name = target.name
+        load.start({ try await session.execute(command) }) { stats in
+            monitor?.record(stats, connectionID: connectionID, server: name)
+        }
     }
 
     func showAudit() {
@@ -563,6 +596,7 @@ final class SessionModel {
     func showFiles(at folder: RemotePath, local: Bool) {
         selectedDocumentID = nil
         showsAudit = false
+        showsLoad = false
         if local {
             layout = .dual
             sidebarTab = .local

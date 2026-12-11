@@ -23,6 +23,8 @@ final class SiteMonitorService {
     private(set) var sites: [MonitoredSite] = []
     private(set) var records: [String: MonitorRecord] = [:]
     private(set) var isChecking = false
+    /// Last load seen for each server (from an open "Load" view), by connection id.
+    private(set) var loads: [UUID: LoadSnapshot] = [:]
     private(set) var lastRun: Date?
 
     @ObservationIgnored private var scheduler: NSBackgroundActivityScheduler?
@@ -161,6 +163,47 @@ final class SiteMonitorService {
         save()
     }
 
+    // MARK: Server load
+
+    /// Called with every sample of an open "Load" view. Keeps the latest per server and
+    /// notifies once when a disk gets nearly full or memory runs out.
+    func record(_ stats: ServerStats, connectionID: UUID, server: String) {
+        let previous = loads[connectionID]
+        var snapshot = LoadSnapshot(stats: stats, server: server)
+        snapshot.alertedDisk = previous?.alertedDisk ?? false
+        snapshot.alertedMemory = previous?.alertedMemory ?? false
+        var alerts: [MonitorAlert] = []
+        if let disk = stats.fullestDisk, ServerStats.diskStatus(disk) == .problem {
+            if !snapshot.alertedDisk {
+                snapshot.alertedDisk = true
+                alerts.append(MonitorAlert(kind: .down, siteID: "load|\(connectionID)|disk",
+                                           title: "Disk almost full on \(server)",
+                                           body: "\(disk.mount) is \(Int(disk.fraction * 100))% full. Sites and databases fail when it reaches 100%."))
+            }
+        } else {
+            snapshot.alertedDisk = false
+        }
+        if stats.memoryStatus == .problem && stats.swapStatus != .ok {
+            if !snapshot.alertedMemory {
+                snapshot.alertedMemory = true
+                alerts.append(MonitorAlert(kind: .down, siteID: "load|\(connectionID)|memory",
+                                           title: "\(server) is running out of memory",
+                                           body: "RAM \(Int(stats.memoryUsedFraction * 100))% used and swapping. Processes may be killed."))
+            }
+        } else {
+            snapshot.alertedMemory = false
+        }
+        loads[connectionID] = snapshot
+        // Don't rewrite the file every 5 s: once a minute is plenty.
+        if previous.map({ snapshot.date.timeIntervalSince($0.savedAt ?? .distantPast) > 60 }) ?? true {
+            loads[connectionID]?.savedAt = snapshot.date
+            save()
+        } else {
+            loads[connectionID]?.savedAt = previous?.savedAt
+        }
+        Task { for alert in alerts { await post(alert) } }
+    }
+
     // MARK: Checking
 
     func checkAll() async {
@@ -235,6 +278,7 @@ final class SiteMonitorService {
     private struct Stored: Codable {
         var sites: [MonitoredSite]
         var records: [String: MonitorRecord]
+        var loads: [UUID: LoadSnapshot]?
     }
 
     private func load() {
@@ -242,15 +286,48 @@ final class SiteMonitorService {
               let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return }
         sites = stored.sites
         records = stored.records
+        loads = stored.loads ?? [:]
     }
 
     private func save() {
         do {
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(Stored(sites: sites, records: records))
+            let data = try JSONEncoder().encode(Stored(sites: sites, records: records, loads: loads))
             try data.write(to: fileURL, options: [.atomic])
         } catch {
             Self.log.error("Saving monitored sites failed: \(error.localizedDescription, privacy: .public)")
         }
     }
+}
+
+/// The last load numbers of a server, kept for the Monitoring window.
+struct LoadSnapshot: Codable, Hashable {
+    var date: Date
+    var server: String
+    var cpu: Double?
+    var loadPerCore: Double
+    var load1: Double
+    var cores: Int
+    var memory: Double
+    var disk: Double?
+    var diskMount: String?
+    var status: Int
+    var alertedDisk = false
+    var alertedMemory = false
+    var savedAt: Date?
+
+    init(stats: ServerStats, server: String) {
+        date = stats.date
+        self.server = server
+        cpu = stats.cpu
+        loadPerCore = stats.loadPerCore
+        load1 = stats.load1
+        cores = stats.cores
+        memory = stats.memoryUsedFraction
+        disk = stats.fullestDisk?.fraction
+        diskMount = stats.fullestDisk?.mount
+        status = stats.overallStatus.rawValue
+    }
+
+    var auditStatus: AuditStatus { AuditStatus(rawValue: status) ?? .unknown }
 }

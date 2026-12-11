@@ -97,6 +97,9 @@ struct MonitoringView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             Spacer()
+            if let id = group.connectionID, let load = env.monitor.loads[id] {
+                LoadSummary(load: load)
+            }
             if let id = group.connectionID {
                 Button("Open Server") { openWindow(id: "session", value: SessionRequest(connectionID: id)) }
                     .buttonStyle(.borderless)
@@ -104,6 +107,30 @@ struct MonitoringView: View {
                     .help("Connect, then run Server Audit again to refresh its sites")
             }
         }
+    }
+}
+
+/// "CPU 12% · RAM 63% · Disk 81%" from the last time the server's Load view was open.
+private struct LoadSummary: View {
+    let load: LoadSnapshot
+
+    var body: some View {
+        HStack(spacing: 6) {
+            StatusDot(status: load.auditStatus)
+            Text(text).monospacedDigit()
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .help("Server load at \(load.date.formatted(date: .abbreviated, time: .shortened)). Open the server and click Load for live numbers.")
+    }
+
+    private var text: String {
+        var parts: [String] = []
+        if let cpu = load.cpu { parts.append("CPU \(LoadView.percent(cpu))") }
+        parts.append("RAM \(LoadView.percent(load.memory))")
+        if let disk = load.disk { parts.append("Disk \(LoadView.percent(disk))") }
+        parts.append(load.date.formatted(.relative(presentation: .named)))
+        return parts.joined(separator: " · ")
     }
 }
 
