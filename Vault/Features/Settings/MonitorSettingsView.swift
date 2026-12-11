@@ -11,6 +11,8 @@ struct MonitorSettingsView: View {
     @AppStorage(MonitorSettings.addFromAuditKey) private var addFromAudit = true
     @AppStorage(MonitorSettings.menuBarKey) private var menuBarIcon = true
     @AppStorage(AlertSettings.sirenKey) private var siren = true
+    @AppStorage(MonitorSettings.hourlyReportKey) private var hourlyReport = true
+    @State private var launchAtLogin = LoginItem.isEnabled
     @AppStorage(AlertSettings.repeatKey) private var repeatSiren = true
     @AppStorage(AlertSettings.windowKey) private var dangerWindow = true
     @Environment(\.openWindow) private var openWindow
@@ -30,6 +32,9 @@ struct MonitorSettingsView: View {
                 }
                 .disabled(!enabled)
                 Toggle("Watch sites found by Server Audit", isOn: $addFromAudit)
+                Toggle("Hourly report when something is wrong", isOn: $hourlyReport)
+                Toggle("Open Vault at login (so monitoring runs after a restart)", isOn: $launchAtLogin)
+                    .onChange(of: launchAtLogin) { launchAtLogin = LoginItem.set(launchAtLogin) }
                 Toggle("Show status in the menu bar", isOn: $menuBarIcon)
                 LabeledContent("All servers at a glance") {
                     Button("Open Monitoring Window") { openWindow(id: "monitoring") }
@@ -101,6 +106,7 @@ struct MonitorSettingsView: View {
         .task { authorization = await monitor.authorizationStatus() }
         .onChange(of: enabled) { monitor.start() }
         .onChange(of: interval) { monitor.start() }
+        .onChange(of: hourlyReport) { monitor.start() }
     }
 
     @ViewBuilder

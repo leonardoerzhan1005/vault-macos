@@ -90,6 +90,7 @@ final class AppEnvironment {
         PreviewCache.prune()
         env.agent.startIfEnabled()
         env.monitor.start()
+        LoginItem.enableOnFirstLaunch()
         return env
     }
 

@@ -11,6 +11,8 @@ enum MonitorSettings {
     static let intervalMinutesKey = "siteMonitorIntervalMinutes"
     static let addFromAuditKey = "siteMonitorAddFromAudit"
     static let menuBarKey = "siteMonitorMenuBarIcon"
+    static let hourlyReportKey = "siteMonitorHourlyReport"
+    static let loginItemConfiguredKey = "loginItemConfigured"
     static let defaultInterval = 5
 }
 
@@ -28,6 +30,15 @@ final class SiteMonitorService {
     private(set) var lastRun: Date?
 
     @ObservationIgnored private var scheduler: NSBackgroundActivityScheduler?
+    @ObservationIgnored private var reportScheduler: NSBackgroundActivityScheduler?
+    /// What was alerted, for the hourly report (kept for a day).
+    private(set) var events: [Event] = []
+
+    struct Event: Codable, Hashable {
+        var date: Date
+        var title: String
+        var severity: Int
+    }
     @ObservationIgnored private let fileURL: URL
     private static let log = Logger(subsystem: Log.subsystem, category: "monitor")
 
@@ -37,6 +48,7 @@ final class SiteMonitorService {
             MonitorSettings.enabledKey: true,
             MonitorSettings.intervalMinutesKey: MonitorSettings.defaultInterval,
             MonitorSettings.addFromAuditKey: true,
+            MonitorSettings.hourlyReportKey: true,
         ])
         load()
     }
@@ -120,7 +132,67 @@ final class SiteMonitorService {
         scheduler.schedule(Self.periodicBlock(for: self))
         self.scheduler = scheduler
         if !sites.isEmpty { Task { await checkAll() } }
+        startHourlyReport()
     }
+
+    // MARK: Hourly report
+
+    private func startHourlyReport() {
+        reportScheduler?.invalidate()
+        reportScheduler = nil
+        guard UserDefaults.standard.bool(forKey: MonitorSettings.hourlyReportKey) else { return }
+        let scheduler = NSBackgroundActivityScheduler(identifier: "dev.vault.hourly-report")
+        scheduler.repeats = true
+        scheduler.interval = 3600
+        scheduler.tolerance = 300
+        scheduler.qualityOfService = .utility
+        scheduler.schedule(Self.reportBlock(for: self))
+        reportScheduler = scheduler
+    }
+
+    private nonisolated static func reportBlock(
+        for service: SiteMonitorService
+    ) -> @Sendable (@escaping NSBackgroundActivityScheduler.CompletionHandler) -> Void {
+        { [weak service] completion in
+            guard let service else { return completion(.finished) }
+            Task { @MainActor in
+                await service.checkAll()
+                await service.sendHourlyReport()
+                completion(.finished)
+            }
+        }
+    }
+
+    /// Lines for the report: what happened in the last hour and what is still wrong.
+    func hourlyReport(now: Date = Date()) -> (title: String, lines: [String])? {
+        let recent = events.filter { now.timeIntervalSince($0.date) <= 3600 }.map(\.title)
+        var still: [String] = []
+        for site in sites {
+            guard let record = records[site.id] else { continue }
+            if record.isDown { still.append("\(site.host) is down (\(record.lastResult ?? "no answer"))") }
+            if let expiry = record.certificateExpiry {
+                let days = AuditAnalyzer.daysLeft(until: expiry, now: now)
+                if days < 0 { still.append("\(site.host): SSL expired") } else if days < AuditAnalyzer.expiringNowDays { still.append("\(site.host): SSL ends in \(days) d") }
+            }
+            if record.certificateError != nil { still.append("\(site.host): SSL not trusted") }
+        }
+        for load in loads.values where load.auditStatus == .problem && now.timeIntervalSince(load.date) < 7200 {
+            still.append("\(load.server): high load (CPU \(Int((load.cpu ?? 0) * 100))%, RAM \(Int(load.memory * 100))%, disk \(Int((load.disk ?? 0) * 100))%)")
+        }
+        guard !recent.isEmpty || !still.isEmpty else { return nil }
+        var lines: [String] = []
+        if !recent.isEmpty { lines.append("Last hour: " + recent.prefix(5).joined(separator: "; ")) }
+        if !still.isEmpty { lines.append("Still wrong: " + still.prefix(6).joined(separator: "; ")) }
+        let title = still.isEmpty ? "Vault hourly report: \(recent.count) event(s)" : "Vault hourly report: \(still.count) problem(s)"
+        return (title, lines)
+    }
+
+    func sendHourlyReport() async {
+        guard let report = hourlyReport() else { return }
+        await post(MonitorAlert(kind: .down, severity: .warning, siteID: "hourly-report",
+                                title: report.title, body: report.lines.joined(separator: "\n")), log: false)
+    }
+
 
     /// Built outside the main actor: the scheduler calls it on a background queue.
     private nonisolated static func periodicBlock(
@@ -262,7 +334,11 @@ final class SiteMonitorService {
                                 body: "This is a test of Vault’s danger alert. Press Acknowledge to silence it."))
     }
 
-    private func post(_ alert: MonitorAlert) async {
+    private func post(_ alert: MonitorAlert, log: Bool = true) async {
+        if log {
+            events.append(Event(date: Date(), title: alert.title, severity: alert.severity.rawValue))
+            events.removeAll { Date().timeIntervalSince($0.date) > 86_400 }
+        }
         if alert.severity == .danger {
             DangerAlertCenter.shared.raise(title: alert.title, body: alert.body)
         }
