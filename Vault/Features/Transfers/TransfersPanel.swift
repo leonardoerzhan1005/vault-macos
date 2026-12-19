@@ -69,11 +69,7 @@ struct TransferRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.title3)
-                .foregroundStyle(.secondary)
-                .frame(width: 22)
-                .accessibilityHidden(true)
+            IconTile(systemImage: icon, tint: iconTint, size: 30)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(snapshot.name).lineLimit(1).truncationMode(.middle)
@@ -83,9 +79,7 @@ struct TransferRow: View {
                         .truncationMode(.head)
                 }
                 if showsBar {
-                    ProgressView(value: snapshot.fraction)
-                        .progressViewStyle(.linear)
-                        .controlSize(.small)
+                    GradientProgressBar(fraction: snapshot.fraction)
                 }
                 Text(detail)
                     .font(.caption)
@@ -101,9 +95,19 @@ struct TransferRow: View {
 
     private var icon: String {
         switch snapshot.direction {
-        case .upload: "arrow.up.circle"
-        case .download: "arrow.down.circle"
-        case .copy: "arrow.left.arrow.right.circle"
+        case .upload: "arrow.up"
+        case .download: "arrow.down"
+        case .copy: "arrow.left.arrow.right"
+        }
+    }
+
+    private var iconTint: Color? {
+        switch snapshot.status {
+        case .failed: Theme.danger
+        case .completed: Theme.success
+        case .waitingForConnection, .paused: Theme.warning
+        case .cancelled, .skipped: .gray
+        default: nil
         }
     }
 
@@ -144,8 +148,8 @@ struct TransferRow: View {
 
     private var detailColor: Color {
         switch snapshot.status {
-        case .failed: .red
-        case .waitingForConnection: .orange
+        case .failed: Theme.danger
+        case .waitingForConnection: Theme.warning
         default: .secondary
         }
     }
@@ -180,6 +184,26 @@ struct TransferRow: View {
             .buttonStyle(.borderless)
             .help(title)
             .accessibilityLabel(title)
+    }
+}
+
+/// Thin rounded progress bar filled with the accent gradient.
+struct GradientProgressBar: View {
+    let fraction: Double
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.accentStart.opacity(0.12))
+                Capsule()
+                    .fill(Theme.accentGradient)
+                    .frame(width: proxy.size.width * max(0, min(fraction, 1)))
+            }
+        }
+        .frame(height: 5)
+        .animation(.easeOut(duration: 0.2), value: fraction)
+        .accessibilityElement()
+        .accessibilityValue(Text(fraction, format: .percent.precision(.fractionLength(0))))
     }
 }
 

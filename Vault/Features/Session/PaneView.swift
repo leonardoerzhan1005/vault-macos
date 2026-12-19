@@ -18,24 +18,36 @@ struct PaneView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: pane.kind == .local ? "laptopcomputer" : "server.rack")
-                    .foregroundStyle(isActive ? Color.accentColor : .secondary)
-                    .accessibilityHidden(true)
+            HStack(spacing: 8) {
+                IconTile(systemImage: pane.kind == .local ? "laptopcomputer" : "server.rack",
+                         tint: isActive ? nil : .gray, size: 24)
                 Text(title).font(.callout.weight(.semibold)).lineLimit(1)
                 PathBar(path: pane.path) { pane.navigate(to: $0) }
+                    .padding(.horizontal, 8)
+                    .background(Theme.canvas, in: Capsule())
                 if let onChooseFolder {
                     Button { onChooseFolder() } label: { Image(systemName: "folder.badge.plus") }
                         .buttonStyle(.borderless)
                         .help("Give Vault access to another folder on this Mac")
                 }
-                TextField("Filter", text: $pane.filter)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 140)
+                HStack(spacing: 4) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                    TextField("Filter", text: $pane.filter)
+                        .textFieldStyle(.plain)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Theme.canvas, in: Capsule())
+                .frame(width: 160)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(isActive ? Color.accentColor.opacity(0.08) : Color.clear)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(isActive ? Theme.accentStart.opacity(0.07) : Color.clear)
+            .overlay(alignment: .bottom) {
+                if isActive {
+                    Rectangle().fill(Theme.accentGradient).frame(height: 2).accessibilityHidden(true)
+                }
+            }
             Divider()
             ZStack {
                 FileTableView(
@@ -137,7 +149,7 @@ struct StatusBar: View {
         .font(.caption)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 10)
-        .padding(.vertical, 4)
+        .padding(.vertical, 5)
     }
 
     private var countText: String {
@@ -152,15 +164,26 @@ struct StatusBar: View {
     private func stateIndicator(_ state: SessionState) -> some View {
         switch state {
         case .connected:
-            Label("Connected", systemImage: "circle.fill").foregroundStyle(.green)
+            pill("Connected", systemImage: "circle.fill", color: Theme.success)
         case .connecting:
-            Label("Connecting…", systemImage: "circle.dotted")
+            pill("Connecting…", systemImage: "circle.dotted", color: Theme.accentStart)
         case .reconnecting(let attempt):
-            Label("Reconnecting (attempt \(attempt))…", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.orange)
+            pill("Reconnecting (attempt \(attempt))…", systemImage: "arrow.triangle.2.circlepath", color: Theme.warning)
         case .failed(let message):
-            Label(message, systemImage: "exclamationmark.circle.fill").foregroundStyle(.red)
+            pill(message, systemImage: "exclamationmark.circle.fill", color: Theme.danger)
         case .disconnected, .idle:
-            Label("Disconnected", systemImage: "circle").foregroundStyle(.secondary)
+            pill("Disconnected", systemImage: "circle", color: .secondary)
         }
+    }
+
+    private func pill(_ text: String, systemImage: String, color: Color) -> some View {
+        Label(text, systemImage: systemImage)
+            .labelStyle(.titleAndIcon)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.12), in: Capsule())
     }
 }
