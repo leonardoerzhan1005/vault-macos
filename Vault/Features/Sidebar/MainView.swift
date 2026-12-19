@@ -33,9 +33,10 @@ struct MainView: View {
             if let connection = selectedConnection {
                 ConnectionDetailView(connection: connection)
             } else {
-                ContentUnavailableView(
-                    "No Server Selected", systemImage: "server.rack",
-                    description: Text("Choose a server in the sidebar or press ⌘N to add one."))
+                DashboardView { connection in
+                    let section: SidebarSelection.Section = connection.folder.map { .folder($0.id) } ?? .ungrouped
+                    selection = SidebarSelection(section: section, connectionID: connection.id)
+                }
             }
         }
         .searchable(text: $search, placement: .sidebar, prompt: "Name, host or tag")
@@ -82,6 +83,22 @@ struct MainView: View {
 
     private var sidebar: some View {
         List(selection: $selection) {
+            Section {
+                Button { selection = nil } label: {
+                    HStack(spacing: 10) {
+                        IconTile(systemImage: "square.grid.2x2.fill", size: 26)
+                        Text("Dashboard").font(.body.weight(.semibold))
+                        Spacer()
+                    }
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 6)
+                    .background(selection == nil ? Theme.accentStart.opacity(0.12) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: Theme.tileRadius, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selection == nil ? .isSelected : [])
+            }
             let visible = filtered
             let favorites = visible.filter(\.isFavorite)
             if !favorites.isEmpty {

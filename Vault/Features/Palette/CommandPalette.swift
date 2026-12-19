@@ -149,7 +149,8 @@ struct CommandPaletteView: View {
         .foregroundStyle(isSelected ? Color.white : Color.primary)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(isSelected ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+        .background(isSelected ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Color.clear),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func run(_ items: [PaletteItem]) {

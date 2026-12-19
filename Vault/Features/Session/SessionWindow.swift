@@ -45,21 +45,30 @@ struct ServerPicker: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(spacing: 12) {
-            Text("Open a Server").font(.title2.weight(.semibold))
-            List(connections) { connection in
-                Button {
-                    openWindow(id: "session", value: SessionRequest(connectionID: connection.id))
-                    dismiss()
-                } label: {
-                    LabeledContent(connection.name, value: connection.address)
+        VStack(spacing: 16) {
+            Text("Open a Server").font(.system(size: 22, weight: .bold, design: .rounded))
+            ScrollView {
+                VStack(spacing: 8) {
+                    ForEach(connections) { connection in
+                        Button {
+                            openWindow(id: "session", value: SessionRequest(connectionID: connection.id))
+                            dismiss()
+                        } label: {
+                            ConnectionRow(connection: connection)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .vaultCard(padding: 12)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .buttonStyle(.plain)
+                .padding(4)
             }
-            .frame(maxWidth: 420, maxHeight: 360)
+            .frame(maxWidth: 440, maxHeight: 380)
         }
-        .padding()
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.canvas)
     }
 }
 
@@ -150,20 +159,35 @@ struct SessionView: View {
                 pane(remote, title: model.target.name)
             }
         } else if let error = model.connectError {
-            ContentUnavailableView {
-                Label("Could not connect", systemImage: "exclamationmark.triangle")
-            } description: {
+            VStack(spacing: 16) {
+                IconTile(systemImage: "exclamationmark.triangle.fill", tint: Theme.danger, size: 64)
+                Text("Could not connect").font(.system(size: 22, weight: .bold, design: .rounded))
                 Text(error)
-            } actions: {
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+                    .textSelection(.enabled)
                 Button("Try Again") { Task { await model.retry(env: env) } }
+                    .buttonStyle(.vaultPrimaryLarge)
                     .keyboardShortcut(.defaultAction)
             }
+            .padding(36)
+            .vaultCard(padding: 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.canvas)
         } else {
-            VStack(spacing: 10) {
-                ProgressView()
-                Text("Connecting to \(model.target.endpoint.displayName)…").foregroundStyle(.secondary)
+            VStack(spacing: 18) {
+                ZStack {
+                    HeroRing(progress: 0.3, diameter: 110, lineWidth: 10) { EmptyView() }
+                        .modifier(Spinning())
+                    IconTile(systemImage: "server.rack", tint: model.target.color.color, size: 44)
+                }
+                Text("Connecting to \(model.target.endpoint.displayName)…")
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.canvas)
         }
     }
 
@@ -270,5 +294,17 @@ struct SessionView: View {
             context.insert(RecentPath(connectionID: id, path: value))
         }
         try? context.save()
+    }
+}
+
+/// Rotates the connecting ring forever.
+private struct Spinning: ViewModifier {
+    @State private var angle = 0.0
+    func body(content: Content) -> some View {
+        content
+            .rotationEffect(.degrees(angle))
+            .onAppear {
+                withAnimation(.linear(duration: 1.4).repeatForever(autoreverses: false)) { angle = 360 }
+            }
     }
 }
